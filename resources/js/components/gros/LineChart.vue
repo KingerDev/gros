@@ -8,9 +8,16 @@ interface Point {
     title?: string;
 }
 
-const props = withDefaults(defineProps<{ points: Point[]; color: string; height?: number; fmt?: (n: number) => string }>(), {
+// Zvislá značka udalosti (napr. začiatok úveru) na indexe bodu.
+interface Marker {
+    index: number;
+    label: string;
+}
+
+const props = withDefaults(defineProps<{ points: Point[]; color: string; height?: number; fmt?: (n: number) => string; markers?: Marker[] }>(), {
     height: 210,
     fmt: (n: number) => String(Math.round(n)),
+    markers: () => [],
 });
 
 const W = 600;
@@ -64,6 +71,18 @@ const labelStep = computed(() => Math.max(1, Math.ceil(props.points.length / 12)
                     stroke-linecap="round"
                     vector-effect="non-scaling-stroke"
                 />
+                <line
+                    v-for="m in markers"
+                    :key="`m-${m.index}-${m.label}`"
+                    :x1="x(m.index)"
+                    :x2="x(m.index)"
+                    y1="0"
+                    :y2="height"
+                    stroke="#e8544e"
+                    stroke-width="1.5"
+                    stroke-dasharray="4 4"
+                    vector-effect="non-scaling-stroke"
+                />
                 <rect
                     v-for="(p, i) in points"
                     :key="i"
@@ -78,6 +97,29 @@ const labelStep = computed(() => Math.max(1, Math.ceil(props.points.length / 12)
             </svg>
             <span style="position: absolute; top: 2px; left: 4px; font-size: 10.5px; font-weight: 700; color: #b0b2bd">{{ fmt(domain.hi) }}</span>
             <span style="position: absolute; bottom: 2px; left: 4px; font-size: 10.5px; font-weight: 700; color: #b0b2bd">{{ fmt(domain.lo) }}</span>
+            <span
+                v-for="m in markers"
+                :key="`ml-${m.index}-${m.label}`"
+                style="
+                    position: absolute;
+                    top: 22px;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    color: #e8544e;
+                    background: #fdeaea;
+                    padding: 2px 7px;
+                    border-radius: 20px;
+                    white-space: nowrap;
+                    pointer-events: none;
+                "
+                :style="
+                    x(m.index) > W / 2
+                        ? { right: `calc(${100 - (x(m.index) / W) * 100}% + 5px)` }
+                        : { left: `calc(${(x(m.index) / W) * 100}% + 5px)` }
+                "
+            >
+                {{ m.label }}
+            </span>
         </div>
         <div style="display: flex; justify-content: space-between; margin-top: 6px">
             <span

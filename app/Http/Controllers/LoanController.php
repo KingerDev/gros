@@ -77,6 +77,7 @@ class LoanController extends Controller
             'payment' => ['required', 'numeric', 'min:0'],
             'rate' => ['required', 'numeric', 'min:0'],
             'next_payment' => ['required', 'date'],
+            'started_at' => ['nullable', 'date', 'before_or_equal:today'],
             'account_id' => ['nullable', Rule::exists('accounts', 'id')->where('user_id', $userId)],
             'category_id' => ['nullable', Rule::exists('categories', 'id')->where('user_id', $userId)],
         ]);

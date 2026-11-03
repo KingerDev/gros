@@ -5,18 +5,33 @@ namespace App\Services;
 use App\Models\Investment;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 /**
- * Rekonštruuje hodnotu portfólia po mesiacoch z jednotlivých nákupov/predajov
- * (lots) + historických mesačných cien (Yahoo, USD→EUR cez Frankfurter).
+ * Rekonštruuje hodnotu portfólia po mesiacoch (alebo týždňoch) z jednotlivých
+ * nákupov/predajov (lots) + historických cien (Yahoo, USD→EUR cez Frankfurter).
  * Výsledok je cache-ovaný (invaliduje sa pri zmene lots).
  */
 class PortfolioHistoryService
 {
     public function monthlySeries(User $user): array
+    {
+        return $this->series($user, 'month');
+    }
+
+    /**
+     * Týždenná séria od $from (najskôr od prvého nákupu). Bod = koniec týždňa
+     * (nedeľa), `date` je jeho kľúč.
+     */
+    public function weeklySeries(User $user, CarbonImmutable $from): array
+    {
+        return $this->series($user, 'week', $from);
+    }
+
+    protected function series(User $user, string $unit, ?CarbonImmutable $from = null): array
     {
         $holdings = $user->investments()->with('lots')->get()
             ->filter(fn ($i) => $i->lots->isNotEmpty());
@@ -27,85 +42,94 @@ class PortfolioHistoryService
 
         $sig = md5($holdings->pluck('lots')->flatten()->map(fn ($l) => "{$l->id}:{$l->type}:{$l->units}:{$l->price}:{$l->date}")->implode('|')
             .'|'.$holdings->map(fn ($i) => $i->id.$i->current_price)->implode(',')
-            .'|'.CarbonImmutable::today()->format('Y-m-d'));
+            .'|'.CarbonImmutable::today()->format('Y-m-d').'|'.$unit.'|'.$from?->toDateString());
 
-        return Cache::remember("portfolio_history:{$user->id}:$sig", now()->addHours(6), fn () => $this->build($holdings));
+        return Cache::remember("portfolio_history:{$user->id}:$sig", now()->addHours(6), fn () => $this->build($holdings, $unit, $from));
+    }
+
+    /** Kľúč obdobia, do ktorého dátum patrí: Y-m pre mesiac, nedeľa (Y-m-d) pre týždeň. */
+    protected function bucketKey(CarbonImmutable $d, string $unit): string
+    {
+        return $unit === 'week'
+            ? $d->startOfWeek(CarbonInterface::MONDAY)->addDays(6)->toDateString()
+            : $d->format('Y-m');
     }
 
     /** @param Collection<int, Investment> $holdings */
-    protected function build($holdings): array
+    protected function build($holdings, string $unit = 'month', ?CarbonImmutable $from = null): array
     {
-        $start = CarbonImmutable::parse($holdings->pluck('lots')->flatten()->min('date'))->startOfMonth();
-        $end = CarbonImmutable::today()->startOfMonth();
-        $currentYm = $end->format('Y-m');
+        $firstLot = CarbonImmutable::parse($holdings->pluck('lots')->flatten()->min('date'));
+        $start = $from && $from->gt($firstLot) ? $from : $firstLot;
+        $start = $unit === 'week' ? $start->startOfWeek(CarbonInterface::MONDAY) : $start->startOfMonth();
+        $today = CarbonImmutable::today();
+        $currentKey = $this->bucketKey($today, $unit);
 
-        // mesiace v rozsahu
-        $months = [];
-        for ($m = $start; $m <= $end; $m = $m->addMonth()) {
-            $months[] = $m->format('Y-m');
+        // obdobia v rozsahu: kľúč → koniec obdobia
+        $buckets = [];
+        for ($d = $start; $d <= $today; $d = $unit === 'week' ? $d->addWeek() : $d->addMonth()) {
+            $buckets[$this->bucketKey($d, $unit)] = $unit === 'week' ? $d->addDays(6)->endOfDay() : $d->endOfMonth();
         }
 
-        // ceny za kus (EUR) po mesiacoch pre každú pozíciu
+        // ceny za kus (EUR) po obdobiach pre každú pozíciu
         $priceMaps = [];
         $needFx = [];
         $native = [];
         foreach ($holdings as $inv) {
-            [$map, $currency] = $this->yahooMonthly($inv, $start);
+            [$map, $currency] = $this->yahooHistory($inv, $start, $unit);
             $native[$inv->id] = ['map' => $map, 'currency' => $currency];
             if ($currency && $currency !== 'EUR') {
                 $needFx[$currency] = true;
             }
         }
 
-        // FX časové rady (EUR → mena) po mesiacoch
+        // FX časové rady (EUR → mena) po obdobiach
         $fx = [];
         foreach (array_keys($needFx) as $cur) {
-            $fx[$cur] = $this->fxMonthly($cur, $start);
+            $fx[$cur] = $this->fxHistory($cur, $start, $unit);
         }
 
-        // prepočet na EUR + carry-forward, current mesiac = živá cena
+        // prepočet na EUR + carry-forward, aktuálne obdobie = živá cena
         foreach ($holdings as $inv) {
             $n = $native[$inv->id];
             $eur = [];
             $lastRate = null;
-            foreach ($months as $ym) {
-                $close = $n['map'][$ym] ?? null;
+            foreach (array_keys($buckets) as $key) {
+                $close = $n['map'][$key] ?? null;
                 if ($close === null) {
                     continue;
                 }
                 if ($n['currency'] && $n['currency'] !== 'EUR') {
-                    $lastRate = $fx[$n['currency']][$ym] ?? $lastRate;
+                    $lastRate = $fx[$n['currency']][$key] ?? $lastRate;
                     if ($lastRate) {
-                        $eur[$ym] = $close / $lastRate;
+                        $eur[$key] = $close / $lastRate;
                     }
                 } else {
-                    $eur[$ym] = $close;
+                    $eur[$key] = $close;
                 }
             }
-            $eur[$currentYm] = (float) $inv->current_price; // najnovší bod = živá cena
+            $eur[$currentKey] = (float) $inv->current_price; // najnovší bod = živá cena
             $priceMaps[$inv->id] = $eur;
         }
 
-        // séria: hodnota + vklad po mesiacoch
+        // séria: hodnota + vklad po obdobiach
         $series = [];
         $lastPrice = [];
-        foreach ($months as $ym) {
-            $monthEnd = CarbonImmutable::parse($ym.'-01')->endOfMonth();
+        foreach ($buckets as $key => $bucketEnd) {
             $value = 0.0;
             $invested = 0.0;
             foreach ($holdings as $inv) {
-                [$units, $avg] = $this->positionAt($inv, $monthEnd);
+                [$units, $avg] = $this->positionAt($inv, $bucketEnd);
                 if ($units <= 1e-9) {
                     continue;
                 }
-                $price = $priceMaps[$inv->id][$ym] ?? ($lastPrice[$inv->id] ?? (float) $inv->current_price);
+                $price = $priceMaps[$inv->id][$key] ?? ($lastPrice[$inv->id] ?? (float) $inv->current_price);
                 $lastPrice[$inv->id] = $price;
                 $value += $units * $price;
                 $invested += $units * $avg;
             }
             $series[] = [
-                'ym' => $ym,
-                'label' => $this->label($ym),
+                $unit === 'week' ? 'date' : 'ym' => $key,
+                'label' => $unit === 'week' ? CarbonImmutable::parse($key)->format('j. n.') : $this->label($key),
                 'value' => round($value, 2),
                 'invested' => round($invested, 2),
             ];
@@ -125,7 +149,7 @@ class PortfolioHistoryService
     }
 
     /** Units + priemerná cena pozície k dátumu (average-cost). */
-    protected function positionAt(Investment $inv, CarbonImmutable $date): array
+    public function positionAt(Investment $inv, CarbonImmutable $date): array
     {
         $units = 0.0;
         $avg = 0.0;
@@ -147,8 +171,12 @@ class PortfolioHistoryService
         return [$units, $avg];
     }
 
-    /** @return array{0: array<string,float>, 1: ?string} ym→close, currency */
-    protected function yahooMonthly(Investment $inv, CarbonImmutable $start): array
+    /**
+     * Uzatváracie ceny z Yahoo po obdobiach (posledná známa v období).
+     *
+     * @return array{0: array<string,float>, 1: ?string} kľúč obdobia → close, mena
+     */
+    protected function yahooHistory(Investment $inv, CarbonImmutable $start, string $unit): array
     {
         $symbol = $inv->quote_source === 'yahoo' && $inv->quote_symbol
             ? $inv->quote_symbol
@@ -159,11 +187,12 @@ class PortfolioHistoryService
         }
 
         try {
+            // Yahoo začína intervaly dňom z period1 → poludnie UTC je ten istý deň na každej burze
             $res = Http::timeout(20)->withHeaders(['User-Agent' => 'Mozilla/5.0'])
                 ->get('https://query1.finance.yahoo.com/v8/finance/chart/'.urlencode($symbol), [
-                    'period1' => $start->startOfMonth()->timestamp,
+                    'period1' => $start->setTime(12, 0)->timestamp,
                     'period2' => CarbonImmutable::today()->addDay()->timestamp,
-                    'interval' => '1mo',
+                    'interval' => $unit === 'week' ? '1wk' : '1mo',
                 ]);
             if (! $res->ok()) {
                 return [[], 'EUR'];
@@ -171,11 +200,13 @@ class PortfolioHistoryService
             $r = data_get($res->json(), 'chart.result.0');
             $ts = data_get($r, 'timestamp', []);
             $cl = data_get($r, 'indicators.quote.0.close', []);
+            // časové značky sú polnoc v čase burzy (napr. 1. 1. 00:00 Berlín = 31. 12. 23:00 UTC)
+            $tz = data_get($r, 'meta.exchangeTimezoneName') ?: 'UTC';
             $map = [];
             foreach ($ts as $i => $t) {
                 $c = $cl[$i] ?? null;
                 if ($c !== null) {
-                    $map[CarbonImmutable::createFromTimestamp($t)->format('Y-m')] = (float) $c;
+                    $map[$this->bucketKey(CarbonImmutable::createFromTimestamp($t, $tz), $unit)] = (float) $c;
                 }
             }
 
@@ -185,8 +216,8 @@ class PortfolioHistoryService
         }
     }
 
-    /** EUR→mena kurz po mesiacoch (posledný deň mesiaca). */
-    protected function fxMonthly(string $currency, CarbonImmutable $start): array
+    /** EUR→mena kurz po obdobiach (posledný deň obdobia). */
+    protected function fxHistory(string $currency, CarbonImmutable $start, string $unit): array
     {
         try {
             $res = Http::timeout(20)->get(
@@ -194,13 +225,13 @@ class PortfolioHistoryService
                 ['base' => 'EUR', 'symbols' => $currency]
             );
             $rates = data_get($res->json(), 'rates', []);
-            $byMonth = [];
+            $byBucket = [];
             foreach ($rates as $date => $vals) {
-                $ym = substr($date, 0, 7);
-                $byMonth[$ym] = (float) ($vals[$currency] ?? 0); // posledný záznam mesiaca prepíše
+                // posledný záznam obdobia prepíše
+                $byBucket[$this->bucketKey(CarbonImmutable::parse($date), $unit)] = (float) ($vals[$currency] ?? 0);
             }
 
-            return $byMonth;
+            return $byBucket;
         } catch (\Throwable) {
             return [];
         }

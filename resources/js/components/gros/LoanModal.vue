@@ -14,6 +14,7 @@ interface LoanEdit {
     payment: number | string;
     rate: number | string;
     next_payment: string;
+    started_at: string | null;
     account_id: number | null;
     category_id: number | null;
 }
@@ -38,6 +39,7 @@ const form = useForm<{
     payment: string;
     rate: string;
     next_payment: string;
+    started_at: string;
     account_id: number | null;
     category_id: number | null;
 }>({
@@ -48,6 +50,7 @@ const form = useForm<{
     payment: s(props.loan?.payment),
     rate: s(props.loan?.rate),
     next_payment: props.loan?.next_payment?.slice(0, 10) ?? new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    started_at: props.loan?.started_at?.slice(0, 10) ?? '',
     account_id: props.loan?.account_id ?? props.accounts[0]?.id ?? null,
     category_id: props.loan?.category_id ?? null,
 });
@@ -61,6 +64,8 @@ watch(categoryType, (t) => {
 
 const balanceLabel = computed(() => (form.kind === 'owe' ? 'Zostáva splatiť' : 'Má mi vrátiť'));
 const dateLabel = computed(() => (form.kind === 'owe' ? 'Ďalšia splátka' : 'Termín vrátenia'));
+const startLabel = computed(() => (form.kind === 'owe' ? 'Začiatok úveru' : 'Kedy som požičal'));
+const today = new Date().toISOString().slice(0, 10);
 
 function segStyle(v: string) {
     const active = form.kind === v;
@@ -77,6 +82,7 @@ function submit() {
             principal: num2(d.principal) || num2(d.balance),
             payment: num2(d.payment),
             rate: num2(d.rate),
+            started_at: d.started_at || null,
         }))
         .submit(editing.value ? 'put' : 'post', editing.value ? `/loans/${props.loan!.id}` : '/loans', {
             preserveScroll: true,
@@ -119,9 +125,18 @@ function destroy() {
                 <input v-model="form.rate" type="text" inputmode="decimal" placeholder="0,0" class="gros-input" style="font-weight: 700" />
             </div>
         </div>
-        <div style="margin-bottom: 16px">
-            <label class="gros-label">{{ dateLabel }}</label>
-            <input v-model="form.next_payment" type="date" class="gros-input" />
+        <div style="display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap">
+            <div style="flex: 1; min-width: 130px">
+                <label class="gros-label">{{ startLabel }}</label>
+                <input v-model="form.started_at" type="date" :max="today" class="gros-input" />
+            </div>
+            <div style="flex: 1; min-width: 130px">
+                <label class="gros-label">{{ dateLabel }}</label>
+                <input v-model="form.next_payment" type="date" class="gros-input" />
+            </div>
+        </div>
+        <div v-if="form.errors.started_at" style="color: #e8544e; font-size: 12px; font-weight: 600; margin: -8px 0 16px">
+            Začiatok nemôže byť v budúcnosti.
         </div>
         <div style="margin-bottom: 16px">
             <label class="gros-label">Účet (automatická splátka)</label>

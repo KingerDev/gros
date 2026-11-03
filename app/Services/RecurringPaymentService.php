@@ -86,14 +86,17 @@ class RecurringPaymentService
                 $due = CarbonImmutable::parse($loan->next_payment);
 
                 // Jedna splátka za splatné obdobie — zameškané nedobiehame.
-                // Posledná splátka nemôže presiahnuť zostatok.
-                $amount = min((float) $loan->payment, $remaining);
+                // Časť splátky je úrok, zostatok znižuje len istina (rovnako
+                // ako splátkový plán a spätný výpočet v grafe čistého imania).
+                // Posledná splátka nemôže presiahnuť zostatok s úrokom.
+                $interest = round($remaining * (float) $loan->rate / 100 / 12, 2);
+                $amount = min((float) $loan->payment, $remaining + $interest);
 
                 if ($this->post($loan->user_id, (int) $loan->account_id, $loan->category_id, $type, $amount, $due, $loan->name, 'loan', (int) $loan->id)) {
                     $created++;
                 }
 
-                $loan->balance = max(0, $remaining - $amount);
+                $loan->balance = max(0, $remaining - ($amount - $interest));
 
                 // Posuň dátum na najbližší budúci termín.
                 do {

@@ -10,7 +10,7 @@ import StatCard from '@/components/gros/StatCard.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
 interface UpcomingItem {
@@ -23,6 +23,8 @@ interface UpcomingItem {
 interface NetWorthMonth {
     ym: string;
     label: string;
+    from: string;
+    to: string;
     cash: number;
     invest: number;
     debt: number;
@@ -73,12 +75,14 @@ interface Plan {
 }
 
 const props = defineProps<{
-    period: { key: string; ref: string | null; from: string | null; to: string | null; label: string };
+    period: { key: string; ref: string | null; from: string | null; to: string | null; label: string; auto: boolean };
     dataRange: { min: string | null; max: string | null };
     accounts: { id: number; name: string }[];
     stats: { netWorth: number; grossWorth: number; cash: number; income: number; expense: number; saved: number; savedPct: number };
     prevStats: { label: string; income: number; expense: number; saved: number } | null;
     netWorthSeries: NetWorthMonth[];
+    netWorthRange: number;
+    netWorthLoans: { name: string; date: string }[];
     reserve: { essential: number; months: number | null; target_months: number; gap: number; progress_pct: number; has_data: boolean };
     anomalies: {
         id: number;
@@ -114,7 +118,10 @@ function deltaPct(cur: number, prev: number | undefined): number | null {
 }
 const incomeDelta = computed(() => deltaPct(props.stats.income, props.prevStats?.income));
 const expenseDelta = computed(() => deltaPct(props.stats.expense, props.prevStats?.expense));
-const savedDelta = computed(() => deltaPct(props.stats.saved, props.prevStats?.saved));
+// ušetrené môže byť záporné → rozdiel v €, nie v %
+const savedDiff = computed(() => (props.prevStats ? props.stats.saved - props.prevStats.saved : null));
+// začiatkom mesiaca prehľad sám ukazuje uzavretý minulý mesiac
+const showsLastMonth = computed(() => props.period.key === 'month' && props.period.auto && props.period.ref !== new Date().toISOString().slice(0, 7));
 
 // ── Núdzový fond ────────────────────────────────────────────────────────
 // Cieľ aj výdavky sú tie isté ako na stránke Rezerva.
@@ -140,6 +147,37 @@ const nwPoints = computed(() =>
         value: m.value,
         title: `${m.label}: ${eurS(m.value)}\nHotovosť ${eurS(m.cash)} · Investície ${eur(m.invest)} · Dlhy −${eur(m.debt)}`,
     })),
+);
+// dĺžka grafu (mesiace, 0 = celé obdobie) — server si voľbu zapamätá
+const nwRanges = [
+    { months: 6, label: '6M' },
+    { months: 12, label: '1R' },
+    { months: 24, label: '2R' },
+    { months: 60, label: '5R' },
+    { months: 0, label: 'Celé' },
+];
+function setNwRange(months: number) {
+    router.get('/dashboard', { nw: months }, { preserveScroll: true, preserveState: true, replace: true, only: ['netWorthSeries', 'netWorthRange'] });
+}
+// začiatky úverov: v rozsahu grafu značka, pred ním poznámka pod grafom
+const nwMarkers = computed(() =>
+    props.netWorthLoans.flatMap((l) => {
+        const index = props.netWorthSeries.findIndex((m) => m.from <= l.date && l.date <= m.to);
+        return index >= 0 ? [{ index, label: `Začiatok: ${l.name}` }] : [];
+    }),
+);
+const nwLoansBefore = computed(() => {
+    const first = props.netWorthSeries[0];
+    if (!first) return [];
+    // pri „Celé" graf začína prvou transakciou, inak zvoleným úsekom
+    const why = props.netWorthRange === 0 ? ' (prvá transakcia)' : '';
+    return props.netWorthLoans
+        .filter((l) => l.date < first.from)
+        .map((l) => `${l.name} beží od ${l.date.slice(5, 7)}/${l.date.slice(0, 4)}, graf začína ${first.label}${why}.`);
+});
+// týždenný graf (6M, 1R) má body po týždňoch → popis podľa zvoleného úseku
+const nwChangeLabel = computed(() =>
+    props.netWorthRange === 12 ? 'za rok' : props.netWorthRange === 6 ? 'za 6 mes.' : `za ${props.netWorthSeries.length} mes.`,
 );
 const nwChange = computed(() => {
     if (props.netWorthSeries.length < 2) return null;
@@ -205,6 +243,9 @@ const planColor = computed(() =>
                 style="background: #fff; border-radius: 16px; padding: 12px 14px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05); margin-bottom: 14px"
             >
                 <PeriodSelector :period="period" :data-range="dataRange" path="/dashboard" />
+                <div v-if="showsLastMonth" style="font-size: 12px; font-weight: 600; color: #9a9cab; margin-top: 8px">
+                    Prvý týždeň v mesiaci ukazujeme celý minulý mesiac, aktuálny od 8. dňa. Šípkou sa prepneš na aktuálny.
+                </div>
             </div>
 
             <div
@@ -328,7 +369,7 @@ const planColor = computed(() =>
                             <path d="M12 3v4M12 21a7 7 0 1 0 0-14 7 7 0 0 0 0 14z" />
                         </svg>
                     </template>
-                    <DeltaBadge :pct="savedDelta" :label="prevStats ? 'vs ' + prevStats.label : undefined" />
+                    <DeltaBadge :pct="savedDiff" eur :label="prevStats ? 'vs ' + prevStats.label : undefined" />
                     <Link
                         v-if="stats.income > 0"
                         href="/analytics"
@@ -645,11 +686,26 @@ const planColor = computed(() =>
                             style="font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 20px"
                             :style="{ color: nwChange >= 0 ? '#2ba35a' : '#e8544e', background: nwChange >= 0 ? '#e6f7ec' : '#fdeaea' }"
                         >
-                            {{ nwChange >= 0 ? '▲' : '▼' }} {{ eur(Math.abs(nwChange)) }} za {{ netWorthSeries.length }} mes.
+                            {{ nwChange >= 0 ? '▲' : '▼' }} {{ eur(Math.abs(nwChange)) }} {{ nwChangeLabel }}
                         </div>
                     </template>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px">
+                        <button
+                            v-for="r in nwRanges"
+                            :key="r.months"
+                            type="button"
+                            style="padding: 5px 11px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer"
+                            :style="netWorthRange === r.months ? { color: '#fff', background: primary } : { color: '#61637a', background: '#f1efe8' }"
+                            @click="setNwRange(r.months)"
+                        >
+                            {{ r.label }}
+                        </button>
+                    </div>
                     <div style="margin-top: 14px">
-                        <LineChart :points="nwPoints" :color="primary" :height="220" :fmt="eurS" />
+                        <LineChart :points="nwPoints" :color="primary" :height="220" :fmt="eurS" :markers="nwMarkers" />
+                    </div>
+                    <div v-for="note in nwLoansBefore" :key="note" style="margin-top: 10px; font-size: 12px; font-weight: 600; color: #9a9cab">
+                        {{ note }}
                     </div>
                     <div
                         style="

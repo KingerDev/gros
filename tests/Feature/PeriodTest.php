@@ -108,4 +108,55 @@ class PeriodTest extends TestCase
         $this->assertSame('month', $p->key);
         $this->assertSame(CarbonImmutable::today()->startOfMonth()->toDateString(), $p->from->toDateString());
     }
+
+    public function test_overview_shows_the_closed_last_month_during_the_first_week(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-07 10:00');
+
+        $p = $this->period(['period' => 'month'])->settled();
+
+        $this->assertSame('2026-10-01', $p->from->toDateString());
+        $this->assertSame('2026-10-31', $p->to->toDateString());
+        // uzavretý mesiac sa porovná s celým predošlým
+        $this->assertSame('2026-09-30', $p->comparable()->to->toDateString());
+    }
+
+    public function test_overview_switches_to_the_current_month_on_the_eighth(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-08 10:00');
+
+        $this->assertSame('2026-11-01', $this->period(['period' => 'month'])->settled()->from->toDateString());
+    }
+
+    public function test_a_manually_chosen_month_is_never_switched(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-03 10:00');
+
+        $this->assertSame('2026-11-01', $this->period(['period' => 'month', 'ref' => '2026-11'])->settled()->from->toDateString());
+    }
+
+    public function test_a_running_month_is_compared_with_the_same_days_of_last_month(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-10 10:00');
+
+        $prev = $this->period(['period' => 'month'])->settled()->comparable();
+
+        $this->assertSame('2026-10-01', $prev->from->toDateString());
+        $this->assertSame('2026-10-10', $prev->to->toDateString());
+    }
+
+    public function test_same_days_comparison_stops_at_the_end_of_a_shorter_month(): void
+    {
+        CarbonImmutable::setTestNow('2026-03-31 10:00');
+
+        $prev = $this->period(['period' => 'month', 'ref' => '2026-03'])->comparable();
+
+        $this->assertSame('2026-02-28', $prev->to->toDateString());
+    }
+
+    protected function tearDown(): void
+    {
+        CarbonImmutable::setTestNow();
+        parent::tearDown();
+    }
 }

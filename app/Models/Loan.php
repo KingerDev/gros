@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Loan extends Model
 {
-    protected $fillable = ['user_id', 'account_id', 'category_id', 'kind', 'name', 'balance', 'principal', 'payment', 'rate', 'next_payment', 'color'];
+    protected $fillable = ['user_id', 'account_id', 'category_id', 'kind', 'name', 'balance', 'principal', 'payment', 'rate', 'next_payment', 'started_at', 'color'];
 
     protected $casts = [
         'balance' => 'decimal:2',
@@ -15,6 +15,7 @@ class Loan extends Model
         'payment' => 'decimal:2',
         'rate' => 'decimal:2',
         'next_payment' => 'date',
+        'started_at' => 'date',
     ];
 
     public function user(): BelongsTo

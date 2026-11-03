@@ -11,12 +11,17 @@ use Illuminate\Http\Request;
  */
 class Period
 {
+    /** Do tohto dňa v mesiaci ukazuje prehľad uzavretý minulý mesiac (aktuálny je ešte skoro prázdny). */
+    public const SETTLED_UNTIL_DAY = 7;
+
     public function __construct(
         public string $key,
         public ?CarbonImmutable $from,
         public ?CarbonImmutable $to,
         public string $label,
         public ?string $ref = null,
+        // mesiac bez ručne zvoleného ref („Mesiac" v prepínači / predvolené)
+        public bool $auto = false,
     ) {}
 
     /**
@@ -100,7 +105,7 @@ class Period
             default => (function () use ($ref, $today) {
                 $d = $ref ? CarbonImmutable::parse($ref.'-01') : $today->startOfMonth();
 
-                return new self('month', $d->startOfMonth(), $d->endOfMonth(), self::monthLabel($d), $d->format('Y-m'));
+                return new self('month', $d->startOfMonth(), $d->endOfMonth(), self::monthLabel($d), $d->format('Y-m'), $ref === null);
             })(),
         };
     }
@@ -131,6 +136,39 @@ class Period
         return new self($this->key, $from, $to, $from->format('d.m.Y').' – '.$to->format('d.m.Y'));
     }
 
+    /**
+     * Pre prehľad: začiatkom mesiaca (do SETTLED_UNTIL_DAY) namiesto takmer
+     * prázdneho aktuálneho mesiaca celý minulý. Len keď mesiac nebol zvolený ručne.
+     */
+    public function settled(): self
+    {
+        $today = CarbonImmutable::today();
+        if ($this->key !== 'month' || ! $this->auto || $today->day > self::SETTLED_UNTIL_DAY) {
+            return $this;
+        }
+
+        $m = $today->subMonthNoOverflow()->startOfMonth();
+
+        return new self('month', $m, $m->endOfMonth(), self::monthLabel($m), $m->format('Y-m'), true);
+    }
+
+    /**
+     * Obdobie na porovnanie ▲/▼. Rozbehnutý mesiac sa porovná len s rovnakými
+     * dňami minulého mesiaca (1.–3. nov vs 1.–3. okt), inak ako previous().
+     */
+    public function comparable(): ?self
+    {
+        $prev = $this->previous();
+        $today = CarbonImmutable::today();
+        if (! $prev || $this->key !== 'month' || $today->lt($this->from) || $today->gt($this->to)) {
+            return $prev;
+        }
+
+        $to = $prev->from->addDays($today->day - 1)->min($prev->to);
+
+        return new self('month', $prev->from, $to, $prev->label.' (1.–'.$to->day.'.)', $prev->ref);
+    }
+
     /** Aplikuje rozsah na query (stĺpec date). */
     public function apply($query, string $column = 'date')
     {
@@ -159,6 +197,7 @@ class Period
             'from' => $this->from?->toDateString(),
             'to' => $this->to?->toDateString(),
             'label' => $this->label,
+            'auto' => $this->auto,
         ];
     }
 }

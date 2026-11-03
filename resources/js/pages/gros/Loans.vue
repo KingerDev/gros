@@ -15,6 +15,7 @@ interface Loan {
     payment: number | string;
     rate: number | string;
     next_payment: string;
+    started_at: string | null;
     color: string;
     account_id: number | null;
     category_id: number | null;

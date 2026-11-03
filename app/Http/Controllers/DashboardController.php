@@ -25,7 +25,7 @@ class DashboardController extends Controller
         EmergencyFundService $fund,
     ): Response {
         $user = $request->user();
-        $period = Period::fromRequest($request);
+        $period = Period::fromRequest($request)->settled();
 
         $portfolio = $finance->portfolio($user);
         $cash = $finance->cash($user);
@@ -34,7 +34,7 @@ class DashboardController extends Controller
 
         // Obdobím riadené: príjmy/výdavky/úspory, porovnanie s minulým obdobím
         $sum = $analytics->summary($user, $period);
-        $prevPeriod = $period->previous();
+        $prevPeriod = $period->comparable();
         $prevSum = $prevPeriod ? $analytics->summary($user, $prevPeriod) : null;
 
         // Rozpočty: 4 najviac čerpané (podiel spent/limit)
@@ -62,7 +62,14 @@ class DashboardController extends Controller
                 'expense' => $prevSum['expense'],
                 'saved' => $prevSum['net'],
             ] : null,
-            'netWorthSeries' => $netWorth->monthlySeries($user),
+            'netWorthRange' => $nwRange = $this->netWorthRange($request),
+            // krátke úseky (6M, 1R) po týždňoch, inak po mesiacoch
+            'netWorthSeries' => in_array($nwRange, [6, 12], true)
+                ? $netWorth->weeklySeries($user, $nwRange === 6 ? 26 : 52)
+                : $netWorth->monthlySeries($user, $nwRange ?: null),
+            // začiatky úverov → značka v grafe (alebo poznámka, ak sú pred jeho začiatkom)
+            'netWorthLoans' => $user->loans()->where('kind', 'owe')->whereNotNull('started_at')->orderBy('started_at')->get()
+                ->map(fn ($l) => ['name' => $l->name, 'date' => $l->started_at->toDateString()])->values(),
             // to isté číslo ako na stránke Rezerva — jedna definícia výdavkov
             'reserve' => $this->reserveSummary($fund->forUser($user)),
             // nezvyčajné výdavky — čisto štatisticky, bez AI
@@ -98,5 +105,22 @@ class DashboardController extends Controller
             'progress_pct' => $report['progress_pct'],
             'has_data' => $report['expenses']['has_data'],
         ];
+    }
+
+    /**
+     * Dĺžka grafu čistého imania v mesiacoch (0 = celé obdobie). Voľba z
+     * prepínača (?nw=) sa pamätá v session ako obdobie.
+     */
+    protected function netWorthRange(Request $request): int
+    {
+        $allowed = [6, 12, 24, 60, 0];
+
+        if ($request->has('nw') && in_array($request->integer('nw'), $allowed, true)) {
+            $request->session()->put('gros_nw_range', $request->integer('nw'));
+        }
+
+        $range = $request->session()->get('gros_nw_range', 0);
+
+        return in_array($range, $allowed, true) ? $range : 0;
     }
 }

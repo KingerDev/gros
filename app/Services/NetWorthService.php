@@ -4,46 +4,98 @@ namespace App\Services;
 
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 
 /**
- * Mesačná séria čistého imania = hotovosť + portfólio − dlhy.
+ * Séria čistého imania (mesačná alebo týždenná) = hotovosť + portfólio − dlhy.
  * Hotovosť sa rekonštruuje spätne z aktuálnych zostatkov a tokov transakcií,
- * portfólio z PortfolioHistoryService, dlhy sa odhadujú spätne zo splátok a úroku.
+ * portfólio z PortfolioHistoryService, dlhy sa odhadujú spätne zo splátok a úroku
+ * (od začiatku úveru, predtým 0).
+ *
+ * Každý bod má `ym` (kľúč obdobia: Y-m, pri týždni nedeľa Y-m-d) a `from`/`to`
+ * (rozsah dní, ktoré pokrýva).
  */
 class NetWorthService
 {
     public function __construct(protected PortfolioHistoryService $portfolioHistory) {}
 
-    /** @return array<int, array<string, mixed>> */
-    public function monthlySeries(User $user, int $maxMonths = 24): array
+    /**
+     * @param  int|null  $maxMonths  najviac posledných N mesiacov; null = od prvej transakcie
+     * @return array<int, array<string, mixed>>
+     */
+    public function monthlySeries(User $user, ?int $maxMonths = 24): array
     {
-        $today = CarbonImmutable::today();
-        $end = $today->startOfMonth();
+        $end = CarbonImmutable::today()->startOfMonth();
 
         $firstTx = $user->transactions()->min('date');
         $start = $firstTx ? CarbonImmutable::parse($firstTx)->startOfMonth() : $end;
-        if ($start->diffInMonths($end) + 1 > $maxMonths) {
+        if ($maxMonths !== null && $start->diffInMonths($end) + 1 > $maxMonths) {
             $start = $end->subMonths($maxMonths - 1);
         }
 
-        $months = [];
+        $buckets = [];
         for ($m = $start; $m <= $end; $m = $m->addMonth()) {
-            $months[] = $m->format('Y-m');
+            $buckets[$m->format('Y-m')] = [$m, $m->endOfMonth(), $this->label($m->format('Y-m'))];
         }
 
-        $cash = $this->cashSeries($user, $months, $start);
-        $invest = $this->investSeries($user, $months);
-        $debt = $this->debtSeries($user, $months, $end);
+        $history = collect($this->portfolioHistory->monthlySeries($user)['series'])->pluck('value', 'ym')->all();
+
+        return $this->build($user, $buckets, $history, fn (CarbonImmutable $d) => $d->format('Y-m'));
+    }
+
+    /**
+     * Posledných N týždňov (pondelok–nedeľa), najskôr od týždňa prvej transakcie.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function weeklySeries(User $user, int $weeks): array
+    {
+        $week = fn (CarbonImmutable $d) => $d->startOfWeek(CarbonInterface::MONDAY);
+        $end = $week(CarbonImmutable::today());
+
+        $firstTx = $user->transactions()->min('date');
+        $start = $firstTx ? $week(CarbonImmutable::parse($firstTx)) : $end;
+        if ((int) $start->diffInWeeks($end) + 1 > $weeks) {
+            $start = $end->subWeeks($weeks - 1);
+        }
+
+        $buckets = [];
+        for ($w = $start; $w <= $end; $w = $w->addWeek()) {
+            $sunday = $w->addDays(6);
+            $buckets[$sunday->toDateString()] = [$w, $sunday, $sunday->format('j. n.')];
+        }
+
+        $history = collect($this->portfolioHistory->weeklySeries($user, $start)['series'])->pluck('value', 'date')->all();
+
+        return $this->build($user, $buckets, $history, fn (CarbonImmutable $d) => $week($d)->addDays(6)->toDateString());
+    }
+
+    /**
+     * @param  array<string, array{0: CarbonImmutable, 1: CarbonImmutable, 2: string}>  $buckets  kľúč → [od, do, popis]
+     * @param  array<string, float>  $history  hodnota portfólia po kľúčoch
+     * @param  callable(CarbonImmutable): string  $keyOf  dátum → kľúč obdobia
+     * @return array<int, array<string, mixed>>
+     */
+    protected function build(User $user, array $buckets, array $history, callable $keyOf): array
+    {
+        $keys = array_keys($buckets);
+        $start = $buckets[$keys[0]][0];
+
+        $cash = $this->cashSeries($user, $keys, $start, $keyOf);
+        $invest = $this->investSeries($user, $keys, $history);
+        $debt = $this->debtSeries($user, $buckets);
 
         $series = [];
-        foreach ($months as $ym) {
+        foreach ($buckets as $key => [$from, $to, $label]) {
             $series[] = [
-                'ym' => $ym,
-                'label' => $this->label($ym),
-                'cash' => round($cash[$ym], 2),
-                'invest' => round($invest[$ym], 2),
-                'debt' => round($debt[$ym], 2),
-                'value' => round($cash[$ym] + $invest[$ym] - $debt[$ym], 2),
+                'ym' => $key,
+                'label' => $label,
+                'from' => $from->toDateString(),
+                'to' => $to->toDateString(),
+                'cash' => round($cash[$key], 2),
+                'invest' => round($invest[$key], 2),
+                'debt' => round($debt[$key], 2),
+                'value' => round($cash[$key] + $invest[$key] - $debt[$key], 2),
             ];
         }
 
@@ -51,13 +103,13 @@ class NetWorthService
     }
 
     /**
-     * Hotovosť na konci mesiaca = aktuálny súčet zostatkov mínus čistý tok
-     * (príjmy − výdavky) všetkých neskorších mesiacov. Prevody sú interné.
+     * Hotovosť na konci obdobia = aktuálny súčet zostatkov mínus čistý tok
+     * (príjmy − výdavky) všetkých neskorších období. Prevody sú interné.
      *
-     * @param  array<int, string>  $months
+     * @param  array<int, string>  $keys
      * @return array<string, float>
      */
-    protected function cashSeries(User $user, array $months, CarbonImmutable $start): array
+    protected function cashSeries(User $user, array $keys, CarbonImmutable $start, callable $keyOf): array
     {
         $currentCash = (float) $user->accounts()->sum('balance');
 
@@ -68,51 +120,52 @@ class NetWorthService
 
         $netFlow = [];
         foreach ($rows as $r) {
-            $ym = $r->date->format('Y-m');
-            $netFlow[$ym] = ($netFlow[$ym] ?? 0.0) + ($r->type === 'income' ? 1 : -1) * (float) $r->amount;
+            $key = $keyOf(CarbonImmutable::parse($r->date));
+            $netFlow[$key] = ($netFlow[$key] ?? 0.0) + ($r->type === 'income' ? 1 : -1) * (float) $r->amount;
         }
 
         $cash = [];
         $running = $currentCash;
-        for ($i = count($months) - 1; $i >= 0; $i--) {
-            $ym = $months[$i];
-            $cash[$ym] = $running;
-            $running -= $netFlow[$ym] ?? 0.0;
+        for ($i = count($keys) - 1; $i >= 0; $i--) {
+            $cash[$keys[$i]] = $running;
+            $running -= $netFlow[$keys[$i]] ?? 0.0;
         }
 
         return $cash;
     }
 
     /**
-     * Hodnota portfólia po mesiacoch. Pred prvým nákupom 0; ak história nie je
-     * k dispozícii (žiadne loty / nedostupné ceny), aktuálna hodnota naplocho.
+     * Hodnota portfólia po obdobiach. Pozície so zadanými nákupmi/predajmi
+     * idú z histórie (pred prvým nákupom 0), pozície bez nich nemajú históriu,
+     * takže sa rátajú dnešnou hodnotou naplocho — inak by graf v poslednom
+     * období skočil o ich celú hodnotu.
      *
-     * @param  array<int, string>  $months
+     * @param  array<int, string>  $keys
+     * @param  array<string, float>  $history
      * @return array<string, float>
      */
-    protected function investSeries(User $user, array $months): array
+    protected function investSeries(User $user, array $keys, array $history): array
     {
-        $map = collect($this->portfolioHistory->monthlySeries($user)['series'])->pluck('value', 'ym')->all();
-
         $currentValue = 0.0;
-        foreach ($user->investments()->get(['units', 'current_price']) as $inv) {
-            $currentValue += (float) $inv->units * (float) $inv->current_price;
+        $withoutLots = 0.0;
+        foreach ($user->investments()->withCount('lots')->get(['id', 'units', 'current_price']) as $inv) {
+            $value = (float) $inv->units * (float) $inv->current_price;
+            $currentValue += $value;
+            if ($inv->lots_count === 0) {
+                $withoutLots += $value;
+            }
         }
 
         $out = [];
         $last = 0.0;
-        foreach ($months as $ym) {
-            if ($map) {
-                $last = $map[$ym] ?? $last;
-                $out[$ym] = $last;
-            } else {
-                $out[$ym] = $currentValue;
-            }
+        foreach ($keys as $key) {
+            $last = $history[$key] ?? $last;
+            $out[$key] = $last + $withoutLots;
         }
 
-        // najnovší mesiac vždy živá hodnota
-        if ($months) {
-            $out[end($months)] = $currentValue;
+        // najnovšie obdobie vždy živá hodnota
+        if ($keys) {
+            $out[end($keys)] = $currentValue;
         }
 
         return $out;
@@ -121,20 +174,27 @@ class NetWorthService
     /**
      * Dlhy (kind=owe) spätne: každá splátka sa rozdelí na úrok a istinu, takže
      * zostatok pred mesiacom = (dnešný zostatok + splátka) / (1 + mesačná
-     * sadzba). Ohraničené istinou; bez splátky konštantný zostatok.
+     * sadzba). Ohraničené istinou. Splátky sú mesačné, takže v týždennej sérii
+     * sa dlh mení raz za mesiac. Pred začiatkom úveru (started_at) je dlh 0;
+     * bez zadaného začiatku sa istina drží naspäť donekonečna.
      *
-     * @param  array<int, string>  $months
+     * @param  array<string, array{0: CarbonImmutable, 1: CarbonImmutable, 2: string}>  $buckets
      * @return array<string, float>
      */
-    protected function debtSeries(User $user, array $months, CarbonImmutable $end): array
+    protected function debtSeries(User $user, array $buckets): array
     {
-        $loans = $user->loans()->where('kind', 'owe')->get(['balance', 'principal', 'payment', 'rate']);
+        $loans = $user->loans()->where('kind', 'owe')->get(['balance', 'principal', 'payment', 'rate', 'started_at']);
+        $thisMonth = CarbonImmutable::today()->startOfMonth();
 
         $out = [];
-        foreach ($months as $ym) {
-            $monthsAgo = (int) CarbonImmutable::parse($ym.'-01')->diffInMonths($end);
+        foreach ($buckets as $key => [, $to]) {
+            $monthsAgo = max(0, (int) $to->startOfMonth()->diffInMonths($thisMonth));
             $sum = 0.0;
             foreach ($loans as $loan) {
+                // úver vzniknutý po tomto období ešte neexistoval
+                if ($loan->started_at && $loan->started_at->startOfDay()->gt($to)) {
+                    continue;
+                }
                 $est = (float) $loan->balance;
                 $monthlyRate = (float) $loan->rate / 100 / 12;
                 $cap = (float) $loan->principal > 0 ? (float) $loan->principal : INF;
@@ -143,7 +203,7 @@ class NetWorthService
                 }
                 $sum += min($est, $cap);
             }
-            $out[$ym] = $sum;
+            $out[$key] = $sum;
         }
 
         return $out;
