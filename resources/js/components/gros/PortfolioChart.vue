@@ -3,7 +3,8 @@ import { useGros } from '@/composables/useGros';
 import { useElementSize } from '@vueuse/core';
 import { computed, ref } from 'vue';
 
-interface Point { ym: string; label: string; value: number; invested: number }
+// mesačné body majú `ym`, denné/týždenné `date`; `bought` = čisté nákupy v období
+interface Point { ym?: string; date?: string; label: string; value: number; invested: number; bought?: number }
 const props = defineProps<{ series: Point[] }>();
 
 const { eur, primary } = useGros();
@@ -17,14 +18,22 @@ const padB = 26;
 const padX = 10;
 const W = computed(() => Math.max(300, width.value));
 
-const maxV = computed(() => Math.max(1, ...props.series.flatMap((p) => [p.value, p.invested])));
+// os od minima (nie od nuly), aby bol pohyb vidno aj za týždeň
+const domain = computed(() => {
+    const vals = props.series.flatMap((p) => [p.value, p.invested]);
+    const hi0 = Math.max(1, ...vals);
+    const lo0 = Math.min(...vals);
+    const pad = (hi0 - lo0 || hi0) * 0.08;
+    return { lo: Math.max(0, lo0 - pad), hi: hi0 + pad };
+});
 
 function x(i: number): number {
     const n = props.series.length;
     return n <= 1 ? padX : padX + (i / (n - 1)) * (W.value - 2 * padX);
 }
 function y(v: number): number {
-    return H - padB - (v / maxV.value) * (H - padT - padB);
+    const { lo, hi } = domain.value;
+    return H - padB - ((v - lo) / (hi - lo)) * (H - padT - padB);
 }
 
 const valueLine = computed(() => props.series.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' '));
@@ -35,10 +44,14 @@ const valueArea = computed(() => {
     return `M${x(0).toFixed(1)},${(H - padB).toFixed(1)} L${top} L${x(props.series.length - 1).toFixed(1)},${(H - padB).toFixed(1)} Z`;
 });
 
-// popisky rokov (január)
-const yearTicks = computed(() =>
-    props.series.map((p, i) => ({ i, label: p.ym.slice(0, 4), isJan: p.ym.slice(5) === '01' })).filter((t) => t.isJan),
-);
+// mesačne popisky rokov (január), po dňoch/týždňoch ~6 rovnomerných dátumov
+const yearTicks = computed(() => {
+    if (props.series[0]?.ym) {
+        return props.series.map((p, i) => ({ i, label: (p.ym as string).slice(0, 4), isJan: p.ym?.slice(5) === '01' })).filter((t) => t.isJan);
+    }
+    const step = Math.max(1, Math.ceil(props.series.length / 6));
+    return props.series.map((p, i) => ({ i, label: p.label })).filter((t) => t.i % step === 0 && t.i > 0 && t.i < props.series.length - 1);
+});
 
 // hover
 const hoverIdx = ref<number | null>(null);
@@ -51,6 +64,17 @@ function onMove(e: MouseEvent) {
     hoverIdx.value = Math.max(0, Math.min(n - 1, i));
 }
 const hover = computed(() => (hoverIdx.value !== null ? props.series[hoverIdx.value] : null));
+// zmena oproti predošlému bodu: nákupy + zmena ceny
+const hoverChange = computed(() => {
+    const i = hoverIdx.value;
+    if (i === null || i === 0) return null;
+    const total = props.series[i].value - props.series[i - 1].value;
+    const bought = props.series[i].bought ?? 0;
+    return { total, bought, price: total - bought };
+});
+function signed(n: number): string {
+    return (n >= 0 ? '+' : '−') + eur(Math.abs(n));
+}
 </script>
 
 <template>
@@ -83,12 +107,16 @@ const hover = computed(() => (hoverIdx.value !== null ? props.series[hoverIdx.va
         <div
             v-if="hover"
             style="position: absolute; top: 0; background: #20212e; color: #fff; padding: 8px 11px; border-radius: 10px; font-size: 12px; font-weight: 600; pointer-events: none; white-space: nowrap; box-shadow: 0 8px 20px rgba(20, 18, 30, 0.25)"
-            :style="{ left: Math.min(Math.max(0, x(hoverIdx as number) - 60), W - 130) + 'px' }"
+            :style="{ left: Math.min(Math.max(0, x(hoverIdx as number) - 60), W - 190) + 'px' }"
         >
             <div style="opacity: 0.7; margin-bottom: 3px">{{ hover.label }}</div>
             <div>Hodnota: <b>{{ eur(hover.value) }}</b></div>
             <div style="opacity: 0.85">Vklad: {{ eur(hover.invested) }}</div>
             <div :style="{ color: hover.value - hover.invested >= 0 ? '#63e6be' : '#ff8a80' }">{{ hover.value - hover.invested >= 0 ? '+' : '−' }}{{ eur(hover.value - hover.invested) }}</div>
+            <div v-if="hoverChange" style="margin-top: 5px; padding-top: 5px; border-top: 1px solid rgba(255, 255, 255, 0.15)">
+                <div>Zmena: <b>{{ signed(hoverChange.total) }}</b></div>
+                <div style="opacity: 0.85">cena {{ signed(hoverChange.price) }}<template v-if="Math.abs(hoverChange.bought) >= 0.5"> · {{ hoverChange.bought >= 0 ? 'nákupy' : 'predaje' }} {{ signed(hoverChange.bought) }}</template></div>
+            </div>
         </div>
 
         <!-- legend -->

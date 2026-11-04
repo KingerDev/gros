@@ -51,10 +51,17 @@ const refreshing = ref(false);
 
 // história portfólia (lazy)
 interface HistPoint {
-    ym: string;
+    ym?: string; // mesačné body
+    date?: string; // denné / týždenné body
     label: string;
     value: number;
     invested: number;
+    bought: number;
+}
+interface HistBreakdown {
+    bought: number;
+    price: number;
+    holdings: { ticker: string; name: string; color: string; bought: number; price: number }[];
 }
 interface HistHolding {
     ticker: string;
@@ -64,10 +71,64 @@ interface HistHolding {
     gain: number;
     pct: number;
 }
-const history = ref<{ series: HistPoint[]; current: { value: number; invested: number; gain: number; pct: number }; holdings: HistHolding[] } | null>(
-    null,
-);
+const history = ref<{
+    series: HistPoint[];
+    current: { value: number; invested: number; gain: number; pct: number };
+    holdings: HistHolding[];
+    breakdown?: HistBreakdown;
+    range: number;
+} | null>(null);
 const historyLoading = ref(true);
+
+// dĺžka grafu ako pri čistom imaní (mesiace, 0 = celé, -1 = týždeň) — server si voľbu pamätá
+const histRanges = [
+    { months: -1, label: '1T' },
+    { months: 1, label: '1M' },
+    { months: 6, label: '6M' },
+    { months: 12, label: '1R' },
+    { months: 24, label: '2R' },
+    { months: 60, label: '5R' },
+    { months: 0, label: 'Celé' },
+];
+const histRangeLabels: Record<number, string> = {
+    [-1]: 'za týždeň',
+    1: 'za mesiac',
+    6: 'za 6 mes.',
+    12: 'za rok',
+    24: 'za 2 roky',
+    60: 'za 5 rokov',
+};
+const histChangeLabel = computed(() => histRangeLabels[history.value?.range ?? 0] ?? 'od prvého nákupu');
+const histChange = computed(() => {
+    const s = history.value?.series ?? [];
+    return s.length >= 2 ? s[s.length - 1].value - s[0].value : null;
+});
+// riadky rozkladu: nákupy/predaje spolu a zmena ceny po pozíciách
+const histBreakdownRows = computed(() => {
+    const b = history.value?.breakdown;
+    if (!b) return [];
+    const rows = b.holdings
+        .filter((h) => Math.abs(h.price) >= 0.5)
+        .map((h) => ({ key: h.ticker, label: `Cena ${h.ticker}`, value: h.price, color: h.color }));
+    if (Math.abs(b.bought) >= 0.5) rows.unshift({ key: '_bought', label: b.bought >= 0 ? 'Nákupy' : 'Predaje', value: b.bought, color: '#b8b6ac' });
+    return rows;
+});
+const histBreakdownMax = computed(() => Math.max(1, ...histBreakdownRows.value.map((r) => Math.abs(r.value))));
+function signed(n: number): string {
+    return (n >= 0 ? '+' : '−') + eur(Math.abs(n));
+}
+async function loadHistory(range?: number) {
+    historyLoading.value = !history.value;
+    try {
+        const q = range === undefined ? '' : `?range=${range}`;
+        const r = await fetch('/investments/history' + q, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+        history.value = await r.json();
+    } catch {
+        history.value = null;
+    } finally {
+        historyLoading.value = false;
+    }
+}
 
 // hlbšia analýza (lazy)
 interface Analytics {
@@ -115,14 +176,7 @@ const analytics = ref<Analytics | null>(null);
 const analyticsLoading = ref(true);
 
 onMounted(async () => {
-    try {
-        const r = await fetch('/investments/history', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-        history.value = await r.json();
-    } catch {
-        history.value = null;
-    } finally {
-        historyLoading.value = false;
-    }
+    await loadHistory();
 
     try {
         const r = await fetch('/investments/analytics', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
@@ -423,7 +477,73 @@ function exportCsv() {
                     Počítam vývoj z tvojich nákupov a historických cien…
                 </div>
                 <div v-else-if="history" style="margin-top: 14px">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 14px">
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                            <button
+                                v-for="r in histRanges"
+                                :key="r.months"
+                                type="button"
+                                style="padding: 5px 11px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer"
+                                :style="
+                                    history.range === r.months ? { color: '#fff', background: primary } : { color: '#61637a', background: '#f1efe8' }
+                                "
+                                @click="loadHistory(r.months)"
+                            >
+                                {{ r.label }}
+                            </button>
+                        </div>
+                        <div
+                            v-if="histChange !== null"
+                            style="font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 20px"
+                            :style="{ color: histChange >= 0 ? '#2ba35a' : '#e8544e', background: histChange >= 0 ? '#e6f7ec' : '#fdeaea' }"
+                        >
+                            {{ histChange >= 0 ? '▲' : '▼' }} {{ eur(Math.abs(histChange)) }} {{ histChangeLabel }}
+                        </div>
+                    </div>
                     <PortfolioChart :series="history.series" />
+                    <!-- z čoho je zmena: nákupy/predaje a zmena ceny po pozíciách; súčet = zmena hodnoty -->
+                    <div
+                        v-if="history.breakdown && histChange !== null && histBreakdownRows.length"
+                        style="margin-top: 16px; display: grid; gap: 7px"
+                    >
+                        <div style="font-size: 12px; font-weight: 700; color: #9a9cab">Z čoho je zmena {{ histChangeLabel }}</div>
+                        <div
+                            v-for="row in histBreakdownRows"
+                            :key="row.key"
+                            style="display: flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 600; color: #6a6c7a"
+                        >
+                            <span
+                                style="
+                                    width: 110px;
+                                    flex-shrink: 0;
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 6px;
+                                    overflow: hidden;
+                                    white-space: nowrap;
+                                "
+                                ><span style="width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0" :style="{ background: row.color }"></span
+                                >{{ row.label }}</span
+                            >
+                            <div style="flex: 1; height: 8px; border-radius: 4px; background: #f1efe8; overflow: hidden">
+                                <div
+                                    style="height: 100%; border-radius: 4px"
+                                    :style="{
+                                        width: (Math.abs(row.value) / histBreakdownMax) * 100 + '%',
+                                        background: row.value >= 0 ? '#2ba35a' : '#e8544e',
+                                    }"
+                                />
+                            </div>
+                            <strong
+                                style="width: 92px; text-align: right; white-space: nowrap"
+                                :style="{ color: row.value >= 0 ? '#2ba35a' : '#e8544e' }"
+                                >{{ signed(row.value) }}</strong
+                            >
+                        </div>
+                        <div style="font-size: 11.5px; font-weight: 600; color: #9a9cab">
+                            Zmena ceny spolu {{ signed(history.breakdown.price) }} · nákupy nie sú zisk, len presun peňazí do portfólia.
+                        </div>
+                    </div>
                     <div v-if="bestWorst" style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px">
                         <div
                             style="

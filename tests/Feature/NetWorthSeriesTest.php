@@ -292,6 +292,39 @@ class NetWorthSeriesTest extends TestCase
         $this->assertSame(1_200.0, (float) $series['2026-11-04']['invest']);
     }
 
+    public function test_portfolio_history_range_and_breakdown(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-04 10:00');
+        Http::fake(['query1.finance.yahoo.com/*' => Http::response(['chart' => ['result' => [[
+            'meta' => ['currency' => 'EUR', 'exchangeTimezoneName' => 'Europe/Berlin'],
+            'timestamp' => [CarbonImmutable::parse('2026-10-28 08:00', 'UTC')->timestamp, CarbonImmutable::parse('2026-11-02 08:00', 'UTC')->timestamp],
+            'indicators' => ['quote' => [['close' => [100.0, 110.0]]]],
+        ]]]])]);
+        $etf = Investment::create([
+            'user_id' => $this->user->id, 'ticker' => 'VWCE', 'name' => 'ETF', 'kind' => 'etf', 'quote_source' => 'yahoo', 'quote_symbol' => 'VWCE.DE',
+            'units' => 15, 'buy_price' => 100, 'current_price' => 120, 'color' => '#4c8dff', 'last_price_at' => now(),
+        ]);
+        $etf->lots()->create(['type' => 'buy', 'units' => 10, 'price' => 100, 'date' => '2026-01-10']);
+        $etf->lots()->create(['type' => 'buy', 'units' => 5, 'price' => 110, 'date' => '2026-11-02']);
+        $this->actingAs($this->user);
+
+        $res = $this->getJson('/investments/history?range=-1')->assertOk();
+
+        $this->assertSame(-1, $res->json('range'));
+        $this->assertCount(8, $res->json('series'));
+        $this->assertSame('2026-10-28', $res->json('series.0.date'));
+        // 28. 10.: 10 × 100 = 1 000 → dnes 15 × 120 = 1 800; nákup 550, cena +250
+        $this->assertEquals(550, $res->json('breakdown.bought'));
+        $this->assertEquals(250, $res->json('breakdown.price'));
+        $this->assertEquals(250, $res->json('breakdown.holdings.0.price'));
+
+        // voľba sa pamätá; 1R je po týždňoch, najskôr od týždňa prvého nákupu (5. 1.)
+        $this->getJson('/investments/history')->assertJsonPath('range', -1);
+        $year = $this->getJson('/investments/history?range=12')->json('series');
+        $this->assertCount(44, $year);
+        $this->assertSame('2026-01-11', $year[0]['date']);
+    }
+
     protected function tearDown(): void
     {
         CarbonImmutable::setTestNow();

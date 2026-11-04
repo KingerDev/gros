@@ -7,6 +7,9 @@ use App\Models\InvestmentTransaction;
 use App\Services\PortfolioAnalyticsService;
 use App\Services\PortfolioHistoryService;
 use App\Services\PriceService;
+use App\Support\ChartRange;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -208,7 +211,13 @@ class InvestmentController extends Controller
     public function history(Request $request, PortfolioHistoryService $svc): JsonResponse
     {
         $user = $request->user();
-        $data = $svc->monthlySeries($user);
+        // ?range= ako graf imania (mesiace, 0 = celé, -1 = týždeň), pamätá sa v session
+        $range = ChartRange::fromRequest($request, 'range', 'gros_inv_range');
+        $data = match (ChartRange::unit($range)) {
+            'day' => $svc->dailySeries($user, ChartRange::dailyFrom($range)),
+            'week' => $svc->weeklySeries($user, CarbonImmutable::today()->startOfWeek(CarbonInterface::MONDAY)->subWeeks(ChartRange::weeks($range) - 1)),
+            default => $svc->monthlySeries($user, $range ? CarbonImmutable::today()->startOfMonth()->subMonths($range - 1) : null),
+        };
 
         $holdings = $user->investments()->get()
             ->filter(fn ($i) => (float) $i->units > 0)
@@ -223,7 +232,7 @@ class InvestmentController extends Controller
             ->sortByDesc('pct')
             ->values();
 
-        return response()->json([...$data, 'holdings' => $holdings]);
+        return response()->json([...$data, 'holdings' => $holdings, 'range' => $range]);
     }
 
     /**

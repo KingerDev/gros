@@ -8,17 +8,14 @@ use App\Services\EmergencyFundService;
 use App\Services\FinanceService;
 use App\Services\NetWorthService;
 use App\Services\SpendingPlanService;
+use App\Support\ChartRange;
 use App\Support\Period;
-use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class DashboardController extends Controller
 {
-    /** Rozsah grafu imania je v mesiacoch (0 = celé obdobie); týždeň nemá mesačné číslo. */
-    public const NW_WEEK = -1;
-
     public function __invoke(
         Request $request,
         FinanceService $finance,
@@ -66,12 +63,11 @@ class DashboardController extends Controller
                 'expense' => $prevSum['expense'],
                 'saved' => $prevSum['net'],
             ] : null,
-            'netWorthRange' => $nwRange = $this->netWorthRange($request),
-            // 1T, 1M po dňoch; 6M, 1R po týždňoch; inak po mesiacoch
-            'netWorthSeries' => match (true) {
-                $nwRange === self::NW_WEEK => $netWorth->dailySeries($user, CarbonImmutable::today()->subWeek()),
-                $nwRange === 1 => $netWorth->dailySeries($user, CarbonImmutable::today()->subMonth()),
-                in_array($nwRange, [6, 12], true) => $netWorth->weeklySeries($user, $nwRange === 6 ? 26 : 52),
+            // voľba z prepínača (?nw=) sa pamätá v session ako obdobie
+            'netWorthRange' => $nwRange = ChartRange::fromRequest($request, 'nw', 'gros_nw_range'),
+            'netWorthSeries' => match (ChartRange::unit($nwRange)) {
+                'day' => $netWorth->dailySeries($user, ChartRange::dailyFrom($nwRange)),
+                'week' => $netWorth->weeklySeries($user, ChartRange::weeks($nwRange)),
                 default => $netWorth->monthlySeries($user, $nwRange ?: null),
             },
             // začiatky úverov → značka v grafe (alebo poznámka, ak sú pred jeho začiatkom)
@@ -112,22 +108,5 @@ class DashboardController extends Controller
             'progress_pct' => $report['progress_pct'],
             'has_data' => $report['expenses']['has_data'],
         ];
-    }
-
-    /**
-     * Dĺžka grafu čistého imania v mesiacoch (0 = celé obdobie). Voľba z
-     * prepínača (?nw=) sa pamätá v session ako obdobie.
-     */
-    protected function netWorthRange(Request $request): int
-    {
-        $allowed = [self::NW_WEEK, 1, 6, 12, 24, 60, 0];
-
-        if ($request->has('nw') && in_array($request->integer('nw'), $allowed, true)) {
-            $request->session()->put('gros_nw_range', $request->integer('nw'));
-        }
-
-        $range = $request->session()->get('gros_nw_range', 0);
-
-        return in_array($range, $allowed, true) ? $range : 0;
     }
 }

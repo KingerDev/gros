@@ -17,9 +17,10 @@ use Illuminate\Support\Facades\Http;
  */
 class PortfolioHistoryService
 {
-    public function monthlySeries(User $user): array
+    /** Mesačná séria; s $from až od toho mesiaca (inak od prvého nákupu). */
+    public function monthlySeries(User $user, ?CarbonImmutable $from = null): array
     {
-        return $this->series($user, 'month');
+        return $this->series($user, 'month', $from);
     }
 
     /**
@@ -43,12 +44,16 @@ class PortfolioHistoryService
             ->filter(fn ($i) => $i->lots->isNotEmpty());
 
         if ($holdings->isEmpty()) {
-            return ['series' => [], 'current' => ['value' => 0, 'invested' => 0, 'gain' => 0, 'pct' => 0]];
+            return [
+                'series' => [],
+                'current' => ['value' => 0, 'invested' => 0, 'gain' => 0, 'pct' => 0],
+                'breakdown' => ['bought' => 0, 'price' => 0, 'holdings' => []],
+            ];
         }
 
         $sig = md5($holdings->pluck('lots')->flatten()->map(fn ($l) => "{$l->id}:{$l->type}:{$l->units}:{$l->price}:{$l->date}")->implode('|')
             .'|'.$holdings->map(fn ($i) => $i->id.$i->current_price)->implode(',')
-            .'|'.CarbonImmutable::today()->format('Y-m-d').'|'.$unit.'|'.$from?->toDateString());
+            .'|'.CarbonImmutable::today()->format('Y-m-d').'|'.$unit.'|'.$from?->toDateString().'|v2');
 
         return Cache::remember("portfolio_history:{$user->id}:$sig", now()->addHours(6), fn () => $this->build($holdings, $unit, $from));
     }
@@ -131,27 +136,45 @@ class PortfolioHistoryService
             $priceMaps[$inv->id] = $eur;
         }
 
+        // čisté nákupy (nákupy − predaje) po pozíciách a obdobiach
+        $bought = [];
+        foreach ($holdings as $inv) {
+            foreach ($inv->lots as $lot) {
+                $key = $this->bucketKey(CarbonImmutable::parse($lot->date), $unit);
+                if (isset($buckets[$key])) {
+                    $bought[$inv->id][$key] = ($bought[$inv->id][$key] ?? 0.0)
+                        + ($lot->type === 'buy' ? 1 : -1) * (float) $lot->units * (float) $lot->price;
+                }
+            }
+        }
+
         // séria: hodnota + vklad po obdobiach
         $series = [];
         $lastPrice = [];
+        $holdingValue = [];
         foreach ($buckets as $key => $bucketEnd) {
             $value = 0.0;
             $invested = 0.0;
             foreach ($holdings as $inv) {
                 [$units, $avg] = $this->positionAt($inv, $bucketEnd);
                 if ($units <= 1e-9) {
+                    $holdingValue[$inv->id][$key] = 0.0;
+
                     continue;
                 }
                 $price = $priceMaps[$inv->id][$key] ?? ($lastPrice[$inv->id] ?? (float) $inv->current_price);
                 $lastPrice[$inv->id] = $price;
                 $value += $units * $price;
                 $invested += $units * $avg;
+                $holdingValue[$inv->id][$key] = $units * $price;
             }
             $series[] = [
                 $unit === 'month' ? 'ym' : 'date' => $key,
                 'label' => $unit === 'month' ? $this->label($key) : CarbonImmutable::parse($key)->format('j. n.'),
                 'value' => round($value, 2),
                 'invested' => round($invested, 2),
+                // čisté nákupy v období → zmena ceny = zmena hodnoty − nákupy
+                'bought' => round(array_sum(array_map(fn ($b) => $b[$key] ?? 0.0, $bought)), 2),
             ];
         }
 
@@ -165,6 +188,45 @@ class PortfolioHistoryService
                 'gain' => round($last['value'] - $last['invested'], 2),
                 'pct' => $last['invested'] > 0 ? round(($last['value'] - $last['invested']) / $last['invested'] * 100, 1) : 0,
             ],
+            'breakdown' => $this->breakdown($holdings, array_keys($buckets), $holdingValue, $bought),
+        ];
+    }
+
+    /**
+     * Z čoho je zmena hodnoty od prvého po posledný bod: po pozíciách čisté
+     * nákupy a zmena ceny (zmena hodnoty − nákupy). Nákupy v prvom období sú
+     * už v počiatočnej hodnote, preto sa nerátajú.
+     *
+     * @param  Collection<int, Investment>  $holdings
+     * @param  array<int, string>  $keys
+     * @param  array<int, array<string, float>>  $holdingValue
+     * @param  array<int, array<string, float>>  $bought
+     */
+    protected function breakdown($holdings, array $keys, array $holdingValue, array $bought): array
+    {
+        $first = $keys[0];
+        $last = end($keys);
+        $rest = array_slice($keys, 1);
+
+        $rows = $holdings->map(function (Investment $inv) use ($first, $last, $rest, $holdingValue, $bought) {
+            $b = array_sum(array_map(fn ($k) => $bought[$inv->id][$k] ?? 0.0, $rest));
+            $change = ($holdingValue[$inv->id][$last] ?? 0.0) - ($holdingValue[$inv->id][$first] ?? 0.0);
+
+            return [
+                'ticker' => $inv->ticker,
+                'name' => $inv->name,
+                'color' => $inv->color,
+                'bought' => round($b, 2),
+                'price' => round($change - $b, 2),
+            ];
+        })->filter(fn ($r) => abs($r['bought']) >= 0.5 || abs($r['price']) >= 0.5)
+            ->sortByDesc(fn ($r) => abs($r['price']))
+            ->values();
+
+        return [
+            'bought' => round($rows->sum('bought'), 2),
+            'price' => round($rows->sum('price'), 2),
+            'holdings' => $rows->all(),
         ];
     }
 
