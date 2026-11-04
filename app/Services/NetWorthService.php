@@ -2,17 +2,18 @@
 
 namespace App\Services;
 
+use App\Models\InvestmentTransaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 
 /**
- * Séria čistého imania (mesačná alebo týždenná) = hotovosť + portfólio − dlhy.
+ * Séria čistého imania (mesačná, týždenná alebo denná) = hotovosť + portfólio − dlhy.
  * Hotovosť sa rekonštruuje spätne z aktuálnych zostatkov a tokov transakcií,
  * portfólio z PortfolioHistoryService, dlhy sa odhadujú spätne zo splátok a úroku
  * (od začiatku úveru, predtým 0).
  *
- * Každý bod má `ym` (kľúč obdobia: Y-m, pri týždni nedeľa Y-m-d) a `from`/`to`
+ * Každý bod má `ym` (kľúč obdobia: Y-m, pri týždni nedeľa Y-m-d, pri dni Y-m-d) a `from`/`to`
  * (rozsah dní, ktoré pokrýva).
  */
 class NetWorthService
@@ -71,6 +72,29 @@ class NetWorthService
     }
 
     /**
+     * Po dňoch od $from po dnešok, najskôr od dňa prvej transakcie.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function dailySeries(User $user, CarbonImmutable $from): array
+    {
+        $end = CarbonImmutable::today();
+
+        $firstTx = $user->transactions()->min('date');
+        $start = $firstTx ? max($from->startOfDay(), CarbonImmutable::parse($firstTx)->startOfDay()) : $end;
+        $start = min($start, $end);
+
+        $buckets = [];
+        for ($d = $start; $d <= $end; $d = $d->addDay()) {
+            $buckets[$d->toDateString()] = [$d, $d, $d->format('j. n.')];
+        }
+
+        $history = collect($this->portfolioHistory->dailySeries($user, $start)['series'])->pluck('value', 'date')->all();
+
+        return $this->build($user, $buckets, $history, fn (CarbonImmutable $d) => $d->toDateString());
+    }
+
+    /**
      * @param  array<string, array{0: CarbonImmutable, 1: CarbonImmutable, 2: string}>  $buckets  kľúč → [od, do, popis]
      * @param  array<string, float>  $history  hodnota portfólia po kľúčoch
      * @param  callable(CarbonImmutable): string  $keyOf  dátum → kľúč obdobia
@@ -81,7 +105,8 @@ class NetWorthService
         $keys = array_keys($buckets);
         $start = $buckets[$keys[0]][0];
 
-        $cash = $this->cashSeries($user, $keys, $start, $keyOf);
+        [$cash, $income, $expense] = $this->cashSeries($user, $keys, $start, $keyOf);
+        $bought = $this->boughtSeries($user, $start, $keyOf);
         $invest = $this->investSeries($user, $keys, $history);
         $debt = $this->debtSeries($user, $buckets);
 
@@ -96,6 +121,10 @@ class NetWorthService
                 'invest' => round($invest[$key], 2),
                 'debt' => round($debt[$key], 2),
                 'value' => round($cash[$key] + $invest[$key] - $debt[$key], 2),
+                // toky v období → rozklad zmeny oproti predošlému bodu
+                'income' => round($income[$key] ?? 0, 2),
+                'expense' => round($expense[$key] ?? 0, 2),
+                'bought' => round($bought[$key] ?? 0, 2),
             ];
         }
 
@@ -107,7 +136,7 @@ class NetWorthService
      * (príjmy − výdavky) všetkých neskorších období. Prevody sú interné.
      *
      * @param  array<int, string>  $keys
-     * @return array<string, float>
+     * @return array{0: array<string, float>, 1: array<string, float>, 2: array<string, float>} hotovosť, príjmy, výdavky
      */
     protected function cashSeries(User $user, array $keys, CarbonImmutable $start, callable $keyOf): array
     {
@@ -118,20 +147,47 @@ class NetWorthService
             ->where('date', '>=', $start->toDateString())
             ->get(['type', 'amount', 'date']);
 
-        $netFlow = [];
+        $income = [];
+        $expense = [];
         foreach ($rows as $r) {
             $key = $keyOf(CarbonImmutable::parse($r->date));
-            $netFlow[$key] = ($netFlow[$key] ?? 0.0) + ($r->type === 'income' ? 1 : -1) * (float) $r->amount;
+            if ($r->type === 'income') {
+                $income[$key] = ($income[$key] ?? 0.0) + (float) $r->amount;
+            } else {
+                $expense[$key] = ($expense[$key] ?? 0.0) + (float) $r->amount;
+            }
         }
 
         $cash = [];
         $running = $currentCash;
         for ($i = count($keys) - 1; $i >= 0; $i--) {
             $cash[$keys[$i]] = $running;
-            $running -= $netFlow[$keys[$i]] ?? 0.0;
+            $running -= ($income[$keys[$i]] ?? 0.0) - ($expense[$keys[$i]] ?? 0.0);
         }
 
-        return $cash;
+        return [$cash, $income, $expense];
+    }
+
+    /**
+     * Čisté nákupy investícií (nákupy − predaje) po obdobiach. Odčítané od zmeny
+     * hodnoty portfólia dajú zmenu ceny (trh).
+     *
+     * @return array<string, float>
+     */
+    protected function boughtSeries(User $user, CarbonImmutable $start, callable $keyOf): array
+    {
+        $lots = InvestmentTransaction::query()
+            ->whereIn('investment_id', $user->investments()->select('id'))
+            ->where('date', '>=', $start->toDateString())
+            ->get(['type', 'units', 'price', 'date']);
+
+        $out = [];
+        foreach ($lots as $l) {
+            $key = $keyOf(CarbonImmutable::parse($l->date));
+            $out[$key] = ($out[$key] ?? 0.0) + ($l->type === 'buy' ? 1 : -1) * (float) $l->units * (float) $l->price;
+        }
+
+        return $out;
     }
 
     /**

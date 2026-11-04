@@ -192,6 +192,49 @@ class NetWorthSeriesTest extends TestCase
         $this->assertSame(1_000.0, (float) $series[0]['debt']);
     }
 
+    public function test_week_and_month_ranges_are_daily(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-04 10:00');
+        $this->seriesFrom(3);
+        $this->actingAs($this->user);
+
+        // 1T = dnes a 7 dní dozadu, 1M = od rovnakého dňa minulého mesiaca
+        $this->get('/dashboard?nw=-1')->assertInertia(fn (Assert $page) => $page
+            ->where('netWorthRange', -1)
+            ->has('netWorthSeries', 8)
+            ->where('netWorthSeries.0.ym', '2026-10-28')
+            ->where('netWorthSeries.7.ym', '2026-11-04'));
+        $this->get('/dashboard?nw=1')->assertInertia(fn (Assert $page) => $page->has('netWorthSeries', 32));
+    }
+
+    public function test_flows_explain_the_whole_change(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-04 10:00');
+        $tx = fn (string $type, float $amount, string $date) => Transaction::create([
+            'user_id' => $this->user->id, 'account_id' => $this->account->id, 'type' => $type, 'amount' => $amount, 'date' => $date,
+        ]);
+        $tx('expense', 1, '2026-10-01');
+        $tx('income', 2_000, '2026-10-20');
+        $tx('expense', 300, '2026-11-02');
+        Loan::create([
+            'user_id' => $this->user->id, 'kind' => 'owe', 'name' => 'Lízing',
+            'balance' => 900, 'principal' => 1_000, 'payment' => 100, 'rate' => 0,
+            'next_payment' => '2026-12-01', 'started_at' => '2026-01-01', 'color' => '#4c8dff',
+        ]);
+
+        $series = app(NetWorthService::class)->dailySeries($this->user, CarbonImmutable::parse('2026-10-04'));
+        $rest = array_slice($series, 1);
+        $first = $series[0];
+        $last = end($series);
+
+        $this->assertSame(2_000.0, array_sum(array_column($rest, 'income')));
+        $this->assertSame(300.0, array_sum(array_column($rest, 'expense')));
+        // príjmy − výdavky + zmena investícií + splatený dlh = zmena imania
+        $explained = array_sum(array_column($rest, 'income')) - array_sum(array_column($rest, 'expense'))
+            + ($last['invest'] - $first['invest']) + ($first['debt'] - $last['debt']);
+        $this->assertEqualsWithDelta($last['value'] - $first['value'], $explained, 0.01);
+    }
+
     public function test_weekly_range_is_capped(): void
     {
         $this->seriesFrom(24);
@@ -220,6 +263,33 @@ class NetWorthSeriesTest extends TestCase
         $this->assertSame(1_000.0, (float) $series['2026-09']);
         $this->assertSame(800.0, (float) $series['2026-10']);
         $this->assertSame(900.0, (float) $series['2026-11']);
+    }
+
+    public function test_daily_series_splits_investment_change_into_purchases_and_price(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-04 10:00');
+        Http::fake(['query1.finance.yahoo.com/*' => Http::response(['chart' => ['result' => [[
+            'meta' => ['currency' => 'EUR', 'exchangeTimezoneName' => 'Europe/Berlin'],
+            // denné uzávierky 2. a 3. 11. (09:00 v Berlíne)
+            'timestamp' => [CarbonImmutable::parse('2026-11-02 08:00', 'UTC')->timestamp, CarbonImmutable::parse('2026-11-03 08:00', 'UTC')->timestamp],
+            'indicators' => ['quote' => [['close' => [100.0, 110.0]]]],
+        ]]]])]);
+        Transaction::create([
+            'user_id' => $this->user->id, 'account_id' => $this->account->id, 'type' => 'expense', 'amount' => 1, 'date' => '2026-10-01',
+        ]);
+        $etf = Investment::create([
+            'user_id' => $this->user->id, 'ticker' => 'VWCE', 'name' => 'ETF', 'kind' => 'etf', 'quote_source' => 'yahoo', 'quote_symbol' => 'VWCE.DE',
+            'units' => 10, 'buy_price' => 100, 'current_price' => 120, 'color' => '#4c8dff',
+        ]);
+        $etf->lots()->create(['type' => 'buy', 'units' => 10, 'price' => 100, 'date' => '2026-11-02']);
+
+        $series = collect(app(NetWorthService::class)->dailySeries($this->user, CarbonImmutable::parse('2026-11-01')))->keyBy('ym');
+
+        $this->assertSame(0.0, (float) $series['2026-11-01']['invest']);
+        $this->assertSame(1_000.0, (float) $series['2026-11-02']['invest']);
+        $this->assertSame(1_000.0, (float) $series['2026-11-02']['bought']);
+        $this->assertSame(1_100.0, (float) $series['2026-11-03']['invest']);
+        $this->assertSame(1_200.0, (float) $series['2026-11-04']['invest']);
     }
 
     protected function tearDown(): void

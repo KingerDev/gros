@@ -29,6 +29,9 @@ interface NetWorthMonth {
     invest: number;
     debt: number;
     value: number;
+    income: number;
+    expense: number;
+    bought: number;
 }
 interface BudgetRow {
     id: number;
@@ -142,14 +145,51 @@ const reserveLabel = computed(() => {
 
 // Vývoj čistého imania
 const nwPoints = computed(() =>
-    props.netWorthSeries.map((m) => ({
-        label: m.label,
-        value: m.value,
-        title: `${m.label}: ${eurS(m.value)}\nHotovosť ${eurS(m.cash)} · Investície ${eur(m.invest)} · Dlhy −${eur(m.debt)}`,
-    })),
+    props.netWorthSeries.map((m, i) => {
+        let title = `${m.label}: ${eurS(m.value)}\nHotovosť ${eurS(m.cash)} · Investície ${eur(m.invest)} · Dlhy −${eur(m.debt)}`;
+        if (i > 0) {
+            const parts = nwParts(props.netWorthSeries.slice(i - 1, i + 1));
+            title +=
+                `\n\nZmena ${signed(m.value - props.netWorthSeries[i - 1].value)}: ` + parts.map((p) => `${p.label} ${signed(p.value)}`).join(' · ');
+        }
+        return { label: m.label, value: m.value, title };
+    }),
 );
+function signed(n: number): string {
+    return (n >= 0 ? '+' : '−') + eur(Math.abs(n));
+}
+// Z čoho je zmena imania medzi prvým a posledným bodom: hotovosť sa mení len
+// príjmami a výdavkami, takže súčet častí je presne zmena imania.
+interface NwPart {
+    label: string;
+    value: number;
+    note?: string;
+}
+function nwParts(series: NetWorthMonth[]): NwPart[] {
+    const first = series[0];
+    const last = series[series.length - 1];
+    const rest = series.slice(1);
+    const sum = (k: 'income' | 'expense' | 'bought') => rest.reduce((a, m) => a + m[k], 0);
+    const invest = last.invest - first.invest;
+    const bought = sum('bought');
+    const parts: NwPart[] = [
+        { label: 'Príjmy', value: sum('income') },
+        { label: 'Výdavky', value: -sum('expense') },
+        {
+            label: 'Investície',
+            value: invest,
+            note: bought !== 0 ? `zmena ceny ${signed(invest - bought)}, ${bought > 0 ? 'nákupy' : 'predaje'} ${signed(bought)}` : undefined,
+        },
+        { label: first.debt >= last.debt ? 'Splatené dlhy' : 'Nové dlhy', value: first.debt - last.debt },
+    ];
+    return parts.filter((p) => Math.abs(p.value) >= 0.5);
+}
+const nwBreakdown = computed(() => (props.netWorthSeries.length >= 2 ? nwParts(props.netWorthSeries) : []));
+const nwBreakdownMax = computed(() => Math.max(1, ...nwBreakdown.value.map((p) => Math.abs(p.value))));
 // dĺžka grafu (mesiace, 0 = celé obdobie) — server si voľbu zapamätá
 const nwRanges = [
+    { months: -1, label: '1T' }, // týždeň (server: NW_WEEK)
+    { months: 1, label: '1M' },
     { months: 6, label: '6M' },
     { months: 12, label: '1R' },
     { months: 24, label: '2R' },
@@ -175,10 +215,9 @@ const nwLoansBefore = computed(() => {
         .filter((l) => l.date < first.from)
         .map((l) => `${l.name} beží od ${l.date.slice(5, 7)}/${l.date.slice(0, 4)}, graf začína ${first.label}${why}.`);
 });
-// týždenný graf (6M, 1R) má body po týždňoch → popis podľa zvoleného úseku
-const nwChangeLabel = computed(() =>
-    props.netWorthRange === 12 ? 'za rok' : props.netWorthRange === 6 ? 'za 6 mes.' : `za ${props.netWorthSeries.length} mes.`,
-);
+// krátke úseky majú body po dňoch/týždňoch → popis podľa zvoleného úseku
+const nwChangeLabels: Record<number, string> = { [-1]: 'za týždeň', 1: 'za mesiac', 6: 'za 6 mes.', 12: 'za rok' };
+const nwChangeLabel = computed(() => nwChangeLabels[props.netWorthRange] ?? `za ${props.netWorthSeries.length} mes.`);
 const nwChange = computed(() => {
     if (props.netWorthSeries.length < 2) return null;
     const first = props.netWorthSeries[0].value;
@@ -703,6 +742,29 @@ const planColor = computed(() =>
                     </div>
                     <div style="margin-top: 14px">
                         <LineChart :points="nwPoints" :color="primary" :height="220" :fmt="eurS" :markers="nwMarkers" />
+                    </div>
+                    <div v-if="nwBreakdown.length" style="margin-top: 14px; display: grid; gap: 7px">
+                        <div style="font-size: 12px; font-weight: 700; color: #9a9cab">Z čoho je zmena {{ nwChangeLabel }}</div>
+                        <div v-for="p in nwBreakdown" :key="p.label" style="font-size: 12.5px; font-weight: 600; color: #6a6c7a">
+                            <div style="display: flex; align-items: center; gap: 10px">
+                                <span style="width: 104px; flex-shrink: 0">{{ p.label }}</span>
+                                <div style="flex: 1; height: 8px; border-radius: 4px; background: #f1efe8; overflow: hidden">
+                                    <div
+                                        style="height: 100%; border-radius: 4px"
+                                        :style="{
+                                            width: (Math.abs(p.value) / nwBreakdownMax) * 100 + '%',
+                                            background: p.value >= 0 ? '#2ba35a' : '#e8544e',
+                                        }"
+                                    />
+                                </div>
+                                <strong
+                                    style="width: 92px; text-align: right; white-space: nowrap"
+                                    :style="{ color: p.value >= 0 ? '#2ba35a' : '#e8544e' }"
+                                    >{{ signed(p.value) }}</strong
+                                >
+                            </div>
+                            <div v-if="p.note" style="margin: 2px 0 0 114px; font-size: 11.5px; color: #9a9cab">{{ p.note }}</div>
+                        </div>
                     </div>
                     <div v-for="note in nwLoansBefore" :key="note" style="margin-top: 10px; font-size: 12px; font-weight: 600; color: #9a9cab">
                         {{ note }}

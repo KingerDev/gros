@@ -31,6 +31,12 @@ class PortfolioHistoryService
         return $this->series($user, 'week', $from);
     }
 
+    /** Denná séria od $from (najskôr od prvého nákupu), `date` je kľúč dňa. */
+    public function dailySeries(User $user, CarbonImmutable $from): array
+    {
+        return $this->series($user, 'day', $from);
+    }
+
     protected function series(User $user, string $unit, ?CarbonImmutable $from = null): array
     {
         $holdings = $user->investments()->with('lots')->get()
@@ -47,12 +53,14 @@ class PortfolioHistoryService
         return Cache::remember("portfolio_history:{$user->id}:$sig", now()->addHours(6), fn () => $this->build($holdings, $unit, $from));
     }
 
-    /** Kľúč obdobia, do ktorého dátum patrí: Y-m pre mesiac, nedeľa (Y-m-d) pre týždeň. */
+    /** Kľúč obdobia, do ktorého dátum patrí: Y-m pre mesiac, nedeľa (Y-m-d) pre týždeň, Y-m-d pre deň. */
     protected function bucketKey(CarbonImmutable $d, string $unit): string
     {
-        return $unit === 'week'
-            ? $d->startOfWeek(CarbonInterface::MONDAY)->addDays(6)->toDateString()
-            : $d->format('Y-m');
+        return match ($unit) {
+            'week' => $d->startOfWeek(CarbonInterface::MONDAY)->addDays(6)->toDateString(),
+            'day' => $d->toDateString(),
+            default => $d->format('Y-m'),
+        };
     }
 
     /** @param Collection<int, Investment> $holdings */
@@ -60,14 +68,26 @@ class PortfolioHistoryService
     {
         $firstLot = CarbonImmutable::parse($holdings->pluck('lots')->flatten()->min('date'));
         $start = $from && $from->gt($firstLot) ? $from : $firstLot;
-        $start = $unit === 'week' ? $start->startOfWeek(CarbonInterface::MONDAY) : $start->startOfMonth();
+        $start = match ($unit) {
+            'week' => $start->startOfWeek(CarbonInterface::MONDAY),
+            'day' => $start->startOfDay(),
+            default => $start->startOfMonth(),
+        };
         $today = CarbonImmutable::today();
         $currentKey = $this->bucketKey($today, $unit);
 
         // obdobia v rozsahu: kľúč → koniec obdobia
         $buckets = [];
-        for ($d = $start; $d <= $today; $d = $unit === 'week' ? $d->addWeek() : $d->addMonth()) {
-            $buckets[$this->bucketKey($d, $unit)] = $unit === 'week' ? $d->addDays(6)->endOfDay() : $d->endOfMonth();
+        for ($d = $start; $d <= $today; $d = match ($unit) {
+            'week' => $d->addWeek(),
+            'day' => $d->addDay(),
+            default => $d->addMonth(),
+        }) {
+            $buckets[$this->bucketKey($d, $unit)] = match ($unit) {
+                'week' => $d->addDays(6)->endOfDay(),
+                'day' => $d->endOfDay(),
+                default => $d->endOfMonth(),
+            };
         }
 
         // ceny za kus (EUR) po obdobiach pre každú pozíciu
@@ -128,8 +148,8 @@ class PortfolioHistoryService
                 $invested += $units * $avg;
             }
             $series[] = [
-                $unit === 'week' ? 'date' : 'ym' => $key,
-                'label' => $unit === 'week' ? CarbonImmutable::parse($key)->format('j. n.') : $this->label($key),
+                $unit === 'month' ? 'ym' : 'date' => $key,
+                'label' => $unit === 'month' ? $this->label($key) : CarbonImmutable::parse($key)->format('j. n.'),
                 'value' => round($value, 2),
                 'invested' => round($invested, 2),
             ];
@@ -192,7 +212,7 @@ class PortfolioHistoryService
                 ->get('https://query1.finance.yahoo.com/v8/finance/chart/'.urlencode($symbol), [
                     'period1' => $start->setTime(12, 0)->timestamp,
                     'period2' => CarbonImmutable::today()->addDay()->timestamp,
-                    'interval' => $unit === 'week' ? '1wk' : '1mo',
+                    'interval' => ['week' => '1wk', 'day' => '1d'][$unit] ?? '1mo',
                 ]);
             if (! $res->ok()) {
                 return [[], 'EUR'];

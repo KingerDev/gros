@@ -9,12 +9,16 @@ use App\Services\FinanceService;
 use App\Services\NetWorthService;
 use App\Services\SpendingPlanService;
 use App\Support\Period;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class DashboardController extends Controller
 {
+    /** Rozsah grafu imania je v mesiacoch (0 = celé obdobie); týždeň nemá mesačné číslo. */
+    public const NW_WEEK = -1;
+
     public function __invoke(
         Request $request,
         FinanceService $finance,
@@ -63,10 +67,13 @@ class DashboardController extends Controller
                 'saved' => $prevSum['net'],
             ] : null,
             'netWorthRange' => $nwRange = $this->netWorthRange($request),
-            // krátke úseky (6M, 1R) po týždňoch, inak po mesiacoch
-            'netWorthSeries' => in_array($nwRange, [6, 12], true)
-                ? $netWorth->weeklySeries($user, $nwRange === 6 ? 26 : 52)
-                : $netWorth->monthlySeries($user, $nwRange ?: null),
+            // 1T, 1M po dňoch; 6M, 1R po týždňoch; inak po mesiacoch
+            'netWorthSeries' => match (true) {
+                $nwRange === self::NW_WEEK => $netWorth->dailySeries($user, CarbonImmutable::today()->subWeek()),
+                $nwRange === 1 => $netWorth->dailySeries($user, CarbonImmutable::today()->subMonth()),
+                in_array($nwRange, [6, 12], true) => $netWorth->weeklySeries($user, $nwRange === 6 ? 26 : 52),
+                default => $netWorth->monthlySeries($user, $nwRange ?: null),
+            },
             // začiatky úverov → značka v grafe (alebo poznámka, ak sú pred jeho začiatkom)
             'netWorthLoans' => $user->loans()->where('kind', 'owe')->whereNotNull('started_at')->orderBy('started_at')->get()
                 ->map(fn ($l) => ['name' => $l->name, 'date' => $l->started_at->toDateString()])->values(),
@@ -113,7 +120,7 @@ class DashboardController extends Controller
      */
     protected function netWorthRange(Request $request): int
     {
-        $allowed = [6, 12, 24, 60, 0];
+        $allowed = [self::NW_WEEK, 1, 6, 12, 24, 60, 0];
 
         if ($request->has('nw') && in_array($request->integer('nw'), $allowed, true)) {
             $request->session()->put('gros_nw_range', $request->integer('nw'));
