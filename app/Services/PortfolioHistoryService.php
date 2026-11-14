@@ -38,9 +38,17 @@ class PortfolioHistoryService
         return $this->series($user, 'day', $from);
     }
 
-    protected function series(User $user, string $unit, ?CarbonImmutable $from = null): array
+    /** Séria jednej pozície ('day' | 'week' | 'month'), rovnaký tvar ako celé portfólio. */
+    public function investmentSeries(Investment $investment, string $unit, ?CarbonImmutable $from = null): array
     {
-        $holdings = $user->investments()->with('lots')->get()
+        return $this->series($investment->user, $unit, $from, $investment->id);
+    }
+
+    protected function series(User $user, string $unit, ?CarbonImmutable $from = null, ?int $investmentId = null): array
+    {
+        $holdings = $user->investments()->with('lots')
+            ->when($investmentId, fn ($q) => $q->whereKey($investmentId))
+            ->get()
             ->filter(fn ($i) => $i->lots->isNotEmpty());
 
         if ($holdings->isEmpty()) {
@@ -55,7 +63,9 @@ class PortfolioHistoryService
             .'|'.$holdings->map(fn ($i) => $i->id.$i->current_price)->implode(',')
             .'|'.CarbonImmutable::today()->format('Y-m-d').'|'.$unit.'|'.$from?->toDateString().'|v2');
 
-        return Cache::remember("portfolio_history:{$user->id}:$sig", now()->addHours(6), fn () => $this->build($holdings, $unit, $from));
+        $scope = $investmentId ? "{$user->id}:inv{$investmentId}" : $user->id;
+
+        return Cache::remember("portfolio_history:{$scope}:$sig", now()->addHours(6), fn () => $this->build($holdings, $unit, $from));
     }
 
     /** Kľúč obdobia, do ktorého dátum patrí: Y-m pre mesiac, nedeľa (Y-m-d) pre týždeň, Y-m-d pre deň. */

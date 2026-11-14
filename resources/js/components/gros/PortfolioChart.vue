@@ -5,9 +5,12 @@ import { computed, ref } from 'vue';
 
 // mesačné body majú `ym`, denné/týždenné `date`; `bought` = čisté nákupy v období
 interface Point { ym?: string; date?: string; label: string; value: number; invested: number; bought?: number }
-const props = defineProps<{ series: Point[] }>();
+// `color` = farba čiary (detail pozície), inak farba appky
+const props = defineProps<{ series: Point[]; color?: string }>();
 
-const { eur, primary } = useGros();
+const { eur, primary: appPrimary } = useGros();
+const primary = computed(() => props.color ?? appPrimary.value);
+const gradId = `pfArea-${Math.random().toString(36).slice(2, 9)}`;
 
 const wrap = ref<HTMLElement | null>(null);
 const { width } = useElementSize(wrap);
@@ -81,7 +84,7 @@ function signed(n: number): string {
     <div ref="wrap" style="position: relative; width: 100%" @mousemove="onMove" @mouseleave="hoverIdx = null">
         <svg :width="W" :height="H" style="display: block">
             <defs>
-                <linearGradient id="pfArea" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient :id="gradId" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" :stop-color="primary" stop-opacity="0.22" />
                     <stop offset="100%" :stop-color="primary" stop-opacity="0" />
                 </linearGradient>
@@ -91,9 +94,14 @@ function signed(n: number): string {
             <text v-for="t in yearTicks" :key="'t' + t.i" :x="x(t.i)" :y="H - 8" fill="#9a9cab" font-size="11" font-weight="700" text-anchor="middle">{{ t.label }}</text>
 
             <!-- value area + lines -->
-            <path :d="valueArea" fill="url(#pfArea)" />
+            <path :d="valueArea" :fill="`url(#${gradId})`" />
             <polyline :points="investedLine" fill="none" stroke="#b8b6ac" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" />
             <polyline :points="valueLine" fill="none" :stroke="primary" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+
+            <!-- nákupy (zelená) a predaje (červená) -->
+            <template v-for="(p, i) in series" :key="'b' + i">
+                <circle v-if="Math.abs(p.bought ?? 0) >= 0.5" :cx="x(i)" :cy="y(p.value)" r="3.5" :fill="(p.bought ?? 0) > 0 ? '#2ba35a' : '#e8544e'" stroke="#fff" stroke-width="1.5" />
+            </template>
 
             <!-- hover -->
             <template v-if="hover && hoverIdx !== null">
@@ -123,6 +131,7 @@ function signed(n: number): string {
         <div style="display: flex; align-items: center; gap: 16px; margin-top: 6px; padding-left: 4px">
             <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #6a6c7a"><span style="width: 14px; height: 3px; border-radius: 2px" :style="{ background: primary }"></span>Hodnota</span>
             <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #6a6c7a"><span style="width: 14px; height: 0; border-top: 3px dashed #b8b6ac"></span>Vklad</span>
+            <span v-if="series.some((p) => Math.abs(p.bought ?? 0) >= 0.5)" style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #6a6c7a"><span style="width: 8px; height: 8px; border-radius: 50%; background: #2ba35a"></span>nákup <span style="width: 8px; height: 8px; border-radius: 50%; background: #e8544e; margin-left: 4px"></span>predaj</span>
         </div>
     </div>
 </template>

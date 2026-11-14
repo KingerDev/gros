@@ -6,10 +6,12 @@ import GoalModal from '@/components/gros/GoalModal.vue';
 import LineChart from '@/components/gros/LineChart.vue';
 import PeriodSelector from '@/components/gros/PeriodSelector.vue';
 import ProgressBar from '@/components/gros/ProgressBar.vue';
+import RangeChips from '@/components/gros/RangeChips.vue';
 import StatCard from '@/components/gros/StatCard.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import { rangeChangeLabel } from '@/lib/gros';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -186,16 +188,7 @@ function nwParts(series: NetWorthMonth[]): NwPart[] {
 }
 const nwBreakdown = computed(() => (props.netWorthSeries.length >= 2 ? nwParts(props.netWorthSeries) : []));
 const nwBreakdownMax = computed(() => Math.max(1, ...nwBreakdown.value.map((p) => Math.abs(p.value))));
-// dĺžka grafu (mesiace, 0 = celé obdobie) — server si voľbu zapamätá
-const nwRanges = [
-    { months: -1, label: '1T' }, // týždeň (server: NW_WEEK)
-    { months: 1, label: '1M' },
-    { months: 6, label: '6M' },
-    { months: 12, label: '1R' },
-    { months: 24, label: '2R' },
-    { months: 60, label: '5R' },
-    { months: 0, label: 'Celé' },
-];
+// dĺžka grafu — server si voľbu zapamätá
 function setNwRange(months: number) {
     router.get('/dashboard', { nw: months }, { preserveScroll: true, preserveState: true, replace: true, only: ['netWorthSeries', 'netWorthRange'] });
 }
@@ -216,8 +209,7 @@ const nwLoansBefore = computed(() => {
         .map((l) => `${l.name} beží od ${l.date.slice(5, 7)}/${l.date.slice(0, 4)}, graf začína ${first.label}${why}.`);
 });
 // krátke úseky majú body po dňoch/týždňoch → popis podľa zvoleného úseku
-const nwChangeLabels: Record<number, string> = { [-1]: 'za týždeň', 1: 'za mesiac', 6: 'za 6 mes.', 12: 'za rok' };
-const nwChangeLabel = computed(() => nwChangeLabels[props.netWorthRange] ?? `za ${props.netWorthSeries.length} mes.`);
+const nwChangeLabel = computed(() => rangeChangeLabel(props.netWorthRange) ?? `za ${props.netWorthSeries.length} mes.`);
 const nwChange = computed(() => {
     if (props.netWorthSeries.length < 2) return null;
     const first = props.netWorthSeries[0].value;
@@ -728,18 +720,7 @@ const planColor = computed(() =>
                             {{ nwChange >= 0 ? '▲' : '▼' }} {{ eur(Math.abs(nwChange)) }} {{ nwChangeLabel }}
                         </div>
                     </template>
-                    <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px">
-                        <button
-                            v-for="r in nwRanges"
-                            :key="r.months"
-                            type="button"
-                            style="padding: 5px 11px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer"
-                            :style="netWorthRange === r.months ? { color: '#fff', background: primary } : { color: '#61637a', background: '#f1efe8' }"
-                            @click="setNwRange(r.months)"
-                        >
-                            {{ r.label }}
-                        </button>
-                    </div>
+                    <RangeChips :active="netWorthRange" style="margin-top: 12px" @select="setNwRange" />
                     <div style="margin-top: 14px">
                         <LineChart :points="nwPoints" :color="primary" :height="220" :fmt="eurS" :markers="nwMarkers" />
                     </div>

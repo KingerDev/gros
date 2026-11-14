@@ -87,3 +87,21 @@ export function formatDate(iso: string): string {
     const d = String(iso).slice(0, 10).split('-');
     return d.length === 3 ? `${d[2]}.${d[1]}.${d[0]}` : iso;
 }
+
+// Dĺžka časového grafu (server: App\Support\ChartRange) — mesiace, 0 = celé, -1 = týždeň.
+export const CHART_RANGES = [
+    { months: -1, label: '1T' },
+    { months: 1, label: '1M' },
+    { months: 6, label: '6M' },
+    { months: 12, label: '1R' },
+    { months: 24, label: '2R' },
+    { months: 60, label: '5R' },
+    { months: 0, label: 'Celé' },
+];
+
+const CHANGE_LABELS: Record<number, string> = { [-1]: 'za týždeň', 1: 'za mesiac', 6: 'za 6 mes.', 12: 'za rok', 24: 'za 2 roky', 60: 'za 5 rokov' };
+
+/** „za týždeň", „za rok"…; pre celé obdobie null (popis závisí od grafu). */
+export function rangeChangeLabel(months: number): string | null {
+    return CHANGE_LABELS[months] ?? null;
+}

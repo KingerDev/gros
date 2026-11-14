@@ -4,8 +4,10 @@ import InvestmentDetailModal from '@/components/gros/InvestmentDetailModal.vue';
 import InvestmentModal from '@/components/gros/InvestmentModal.vue';
 import LotModal from '@/components/gros/LotModal.vue';
 import PortfolioChart from '@/components/gros/PortfolioChart.vue';
+import RangeChips from '@/components/gros/RangeChips.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import { rangeChangeLabel } from '@/lib/gros';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, onMounted, ref } from 'vue';
 
@@ -80,25 +82,8 @@ const history = ref<{
 } | null>(null);
 const historyLoading = ref(true);
 
-// dĺžka grafu ako pri čistom imaní (mesiace, 0 = celé, -1 = týždeň) — server si voľbu pamätá
-const histRanges = [
-    { months: -1, label: '1T' },
-    { months: 1, label: '1M' },
-    { months: 6, label: '6M' },
-    { months: 12, label: '1R' },
-    { months: 24, label: '2R' },
-    { months: 60, label: '5R' },
-    { months: 0, label: 'Celé' },
-];
-const histRangeLabels: Record<number, string> = {
-    [-1]: 'za týždeň',
-    1: 'za mesiac',
-    6: 'za 6 mes.',
-    12: 'za rok',
-    24: 'za 2 roky',
-    60: 'za 5 rokov',
-};
-const histChangeLabel = computed(() => histRangeLabels[history.value?.range ?? 0] ?? 'od prvého nákupu');
+// dĺžka grafu ako pri čistom imaní — server si voľbu pamätá
+const histChangeLabel = computed(() => rangeChangeLabel(history.value?.range ?? 0) ?? 'od prvého nákupu');
 const histChange = computed(() => {
     const s = history.value?.series ?? [];
     return s.length >= 2 ? s[s.length - 1].value - s[0].value : null;
@@ -478,20 +463,7 @@ function exportCsv() {
                 </div>
                 <div v-else-if="history" style="margin-top: 14px">
                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 14px">
-                        <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                            <button
-                                v-for="r in histRanges"
-                                :key="r.months"
-                                type="button"
-                                style="padding: 5px 11px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer"
-                                :style="
-                                    history.range === r.months ? { color: '#fff', background: primary } : { color: '#61637a', background: '#f1efe8' }
-                                "
-                                @click="loadHistory(r.months)"
-                            >
-                                {{ r.label }}
-                            </button>
-                        </div>
+                        <RangeChips :active="history.range" @select="loadHistory" />
                         <div
                             v-if="histChange !== null"
                             style="font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 20px"

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Investment;
 use App\Models\InvestmentTransaction;
+use App\Models\User;
 use App\Services\PortfolioAnalyticsService;
 use App\Services\PortfolioHistoryService;
 use App\Services\PriceService;
@@ -211,13 +212,8 @@ class InvestmentController extends Controller
     public function history(Request $request, PortfolioHistoryService $svc): JsonResponse
     {
         $user = $request->user();
-        // ?range= ako graf imania (mesiace, 0 = celé, -1 = týždeň), pamätá sa v session
         $range = ChartRange::fromRequest($request, 'range', 'gros_inv_range');
-        $data = match (ChartRange::unit($range)) {
-            'day' => $svc->dailySeries($user, ChartRange::dailyFrom($range)),
-            'week' => $svc->weeklySeries($user, CarbonImmutable::today()->startOfWeek(CarbonInterface::MONDAY)->subWeeks(ChartRange::weeks($range) - 1)),
-            default => $svc->monthlySeries($user, $range ? CarbonImmutable::today()->startOfMonth()->subMonths($range - 1) : null),
-        };
+        $data = $this->rangeSeries($svc, $range, $user);
 
         $holdings = $user->investments()->get()
             ->filter(fn ($i) => (float) $i->units > 0)
@@ -233,6 +229,40 @@ class InvestmentController extends Controller
             ->values();
 
         return response()->json([...$data, 'holdings' => $holdings, 'range' => $range]);
+    }
+
+    /** Vývoj jednej pozície (JSON pre detail) — rovnaký rozsah ako graf portfólia. */
+    public function investmentHistory(Request $request, Investment $investment, PortfolioHistoryService $svc): JsonResponse
+    {
+        abort_unless($investment->user_id === $request->user()->id, 403);
+
+        $range = ChartRange::fromRequest($request, 'range', 'gros_inv_range');
+
+        return response()->json([...$this->rangeSeries($svc, $range, $investment), 'range' => $range]);
+    }
+
+    /**
+     * ?range= ako graf imania (mesiace, 0 = celé, -1 = týždeň) → séria celého
+     * portfólia alebo jednej pozície.
+     */
+    protected function rangeSeries(PortfolioHistoryService $svc, int $range, User|Investment $of): array
+    {
+        $unit = ChartRange::unit($range);
+        $from = match ($unit) {
+            'day' => ChartRange::dailyFrom($range),
+            'week' => CarbonImmutable::today()->startOfWeek(CarbonInterface::MONDAY)->subWeeks(ChartRange::weeks($range) - 1),
+            default => $range ? CarbonImmutable::today()->startOfMonth()->subMonths($range - 1) : null,
+        };
+
+        if ($of instanceof Investment) {
+            return $svc->investmentSeries($of, $unit, $from);
+        }
+
+        return match ($unit) {
+            'day' => $svc->dailySeries($of, $from),
+            'week' => $svc->weeklySeries($of, $from),
+            default => $svc->monthlySeries($of, $from),
+        };
     }
 
     /**

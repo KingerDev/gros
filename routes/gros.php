@@ -50,6 +50,7 @@ Route::get('investments/history', [InvestmentController::class, 'history'])->nam
 Route::get('investments/analytics', [InvestmentController::class, 'analytics'])->name('investments.analytics');
 Route::put('investments/{investment}', [InvestmentController::class, 'update'])->name('investments.update');
 Route::delete('investments/{investment}', [InvestmentController::class, 'destroy'])->name('investments.destroy');
+Route::get('investments/{investment}/history', [InvestmentController::class, 'investmentHistory'])->name('investments.investment-history');
 Route::get('investments/{investment}/price', [InvestmentController::class, 'historicalPrice'])->name('investments.price');
 Route::patch('investments/{investment}/contributing', [InvestmentController::class, 'contributing'])->name('investments.contributing');
 Route::post('investments/{investment}/lots', [InvestmentController::class, 'storeLot'])->name('investments.lots.store');

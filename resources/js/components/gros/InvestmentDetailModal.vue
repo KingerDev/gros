@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import Modal from '@/components/gros/Modal.vue';
+import PortfolioChart from '@/components/gros/PortfolioChart.vue';
+import RangeChips from '@/components/gros/RangeChips.vue';
 import { useGros } from '@/composables/useGros';
+import { rangeChangeLabel } from '@/lib/gros';
 import { router } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 interface Lot {
     id: number;
@@ -49,6 +52,41 @@ function delLot(l: Lot) {
     router.delete(`/investments/${props.investment.id}/lots/${l.id}`, { preserveScroll: true });
 }
 
+// vývoj pozície (lazy) — rovnaký rozsah ako graf portfólia, server si ho pamätá
+interface HistPoint {
+    ym?: string;
+    date?: string;
+    label: string;
+    value: number;
+    invested: number;
+    bought: number;
+}
+const history = ref<{ series: HistPoint[]; range: number } | null>(null);
+const historyLoading = ref(false);
+async function loadHistory(range?: number) {
+    historyLoading.value = !history.value;
+    try {
+        const q = range === undefined ? '' : `?range=${range}`;
+        const r = await fetch(`/investments/${props.investment.id}/history${q}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+        history.value = r.ok ? await r.json() : null;
+    } catch {
+        history.value = null;
+    } finally {
+        historyLoading.value = false;
+    }
+}
+// po nákupe/predaji (Inertia reload) sa graf prepočíta
+watch(
+    () => [props.investment.id, props.investment.lots.length],
+    () => props.investment.lots.length && loadHistory(history.value?.range),
+    { immediate: true },
+);
+const histChange = computed(() => {
+    const s = history.value?.series ?? [];
+    return s.length >= 2 ? s[s.length - 1].value - s[0].value : null;
+});
+const histChangeLabel = computed(() => rangeChangeLabel(history.value?.range ?? 0) ?? 'od prvého nákupu');
+
 const gainColor = computed(() => (props.investment.gain >= 0 ? '#2ba35a' : '#e8544e'));
 const pct = computed(() => (props.investment.cost > 0 ? (props.investment.gain / props.investment.cost) * 100 : 0));
 </script>
@@ -85,6 +123,25 @@ const pct = computed(() => (props.investment.cost > 0 ? (props.investment.gain /
                 <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Cena teraz</div><div style="font-size: 14px; font-weight: 700">{{ eur(investment.current_price) }}</div></div>
                 <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Vklad</div><div style="font-size: 14px; font-weight: 700">{{ eur(investment.cost) }}</div></div>
                 <div v-if="investment.realized !== 0"><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Realizované</div><div style="font-size: 14px; font-weight: 700" :style="{ color: investment.realized >= 0 ? '#2ba35a' : '#e8544e' }">{{ investment.realized >= 0 ? '+' : '−' }}{{ eur(investment.realized) }}</div></div>
+            </div>
+        </div>
+
+        <!-- Vývoj pozície -->
+        <div v-if="investment.lots.length" style="margin-bottom: 16px">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px">
+                <RangeChips v-if="history" :active="history.range" @select="loadHistory" />
+                <div
+                    v-if="histChange !== null"
+                    style="font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 20px"
+                    :style="{ color: histChange >= 0 ? '#2ba35a' : '#e8544e', background: histChange >= 0 ? '#e6f7ec' : '#fdeaea' }"
+                >
+                    {{ histChange >= 0 ? '▲' : '▼' }} {{ eur(Math.abs(histChange)) }} {{ histChangeLabel }}
+                </div>
+            </div>
+            <div v-if="historyLoading" style="padding: 30px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 13px">Počítam vývoj…</div>
+            <PortfolioChart v-else-if="history && history.series.length" :series="history.series" :color="investment.color" />
+            <div v-if="investment.quote_source === 'manual' && investment.kind !== 'crypto'" style="margin-top: 8px; font-size: 11.5px; font-weight: 600; color: #9a9cab">
+                Manuálna cena nemá históriu — graf ukazuje nákupy v dnešnej cene.
             </div>
         </div>
 

@@ -325,6 +325,35 @@ class NetWorthSeriesTest extends TestCase
         $this->assertSame('2026-01-11', $year[0]['date']);
     }
 
+    public function test_single_investment_history(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-04 10:00');
+        Http::fake(['query1.finance.yahoo.com/*' => Http::response(['chart' => ['result' => [[
+            'meta' => ['currency' => 'EUR', 'exchangeTimezoneName' => 'Europe/Berlin'],
+            'timestamp' => [CarbonImmutable::parse('2026-10-28 08:00', 'UTC')->timestamp],
+            'indicators' => ['quote' => [['close' => [100.0]]]],
+        ]]]])]);
+        $make = fn (string $ticker, float $price) => tap(Investment::create([
+            'user_id' => $this->user->id, 'ticker' => $ticker, 'name' => $ticker, 'kind' => 'etf', 'quote_source' => 'yahoo', 'quote_symbol' => $ticker,
+            'units' => 10, 'buy_price' => 100, 'current_price' => $price, 'color' => '#4c8dff', 'last_price_at' => now(),
+        ]), fn ($i) => $i->lots()->create(['type' => 'buy', 'units' => 10, 'price' => 100, 'date' => '2026-10-27']));
+        $a = $make('AAA', 120);
+        $make('BBB', 90);
+        $this->actingAs($this->user);
+
+        $res = $this->getJson("/investments/{$a->id}/history?range=-1")->assertOk();
+
+        // len pozícia AAA: 28. 10. 10 × 100, dnes 10 × 120
+        $this->assertSame(-1, $res->json('range'));
+        $this->assertEquals(1_000, $res->json('series.0.value'));
+        $this->assertEquals(1_200, $res->json('series.7.value'));
+        $this->assertEquals(200, $res->json('breakdown.price'));
+
+        // cudzia pozícia
+        $other = User::factory()->create();
+        $this->actingAs($other)->getJson("/investments/{$a->id}/history")->assertForbidden();
+    }
+
     protected function tearDown(): void
     {
         CarbonImmutable::setTestNow();
