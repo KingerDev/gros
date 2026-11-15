@@ -67,6 +67,14 @@ function onMove(e: MouseEvent) {
     hoverIdx.value = Math.max(0, Math.min(n - 1, i));
 }
 const hover = computed(() => (hoverIdx.value !== null ? props.series[hoverIdx.value] : null));
+// bublina vedľa zvislej čiary (nie cez ňu) a vo zvislej polovici, kde nie je bod
+const tooltipPos = computed(() => {
+    const i = hoverIdx.value ?? 0;
+    const px = x(i);
+    const side = px > W.value / 2 ? { right: `${W.value - px + 12}px` } : { left: `${px + 12}px` };
+    const high = y(props.series[i]?.value ?? 0) < H / 2;
+    return { ...side, ...(high ? { top: `${H - padB}px`, transform: 'translateY(-100%)' } : { top: `${padT}px` }) };
+});
 // zmena oproti predošlému bodu: nákupy + zmena ceny
 const hoverChange = computed(() => {
     const i = hoverIdx.value;
@@ -114,8 +122,8 @@ function signed(n: number): string {
         <!-- tooltip -->
         <div
             v-if="hover"
-            style="position: absolute; top: 0; background: #20212e; color: #fff; padding: 8px 11px; border-radius: 10px; font-size: 12px; font-weight: 600; pointer-events: none; white-space: nowrap; box-shadow: 0 8px 20px rgba(20, 18, 30, 0.25)"
-            :style="{ left: Math.min(Math.max(0, x(hoverIdx as number) - 60), W - 190) + 'px' }"
+            style="position: absolute; background: #20212e; color: #fff; padding: 8px 11px; border-radius: 10px; font-size: 12px; font-weight: 600; pointer-events: none; white-space: nowrap; box-shadow: 0 8px 20px rgba(20, 18, 30, 0.25)"
+            :style="tooltipPos"
         >
             <div style="opacity: 0.7; margin-bottom: 3px">{{ hover.label }}</div>
             <div>Hodnota: <b>{{ eur(hover.value) }}</b></div>
