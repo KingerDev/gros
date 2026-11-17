@@ -315,14 +315,17 @@ class RetirementController extends Controller
 
     /**
      * Hotovosť nad cieľ núdzovej rezervy — jediná časť hotovosti, ktorú má
-     * zmysel počítať ako investovateľnú.
+     * zmysel počítať ako investovateľnú. Rovnako ako rezerva najprv odráta
+     * peniaze nasporené na ciele a mesiac bežných výdavkov: tie už majú účel.
      *
      * @param  array<string, mixed>  $profile
      */
     protected function investableCash(User $user, array $profile): float
     {
-        $target = (float) $this->reserve->forUser($user)['target'];
+        $reserve = $this->reserve->forUser($user);
+        $goals = (float) $user->goals()->sum('saved_amount');
+        $free = (float) $profile['assets']['cash'] - $goals - (float) $reserve['expenses']['total'] - (float) $reserve['target'];
 
-        return round(max(0, (float) $profile['assets']['cash'] - $target), 2);
+        return round(max(0, $free), 2);
     }
 }

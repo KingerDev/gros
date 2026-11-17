@@ -63,6 +63,7 @@ class FinanceService
         $loans = $user->loans()
             ->where('kind', 'owe')
             ->where('payment', '>', 0)
+            ->where('balance', '>', 0)
             ->whereNotNull('next_payment')
             ->where('next_payment', '<=', $limit)
             ->get(['name', 'payment', 'next_payment', 'color'])

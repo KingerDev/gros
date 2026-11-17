@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Loan;
 use App\Services\AnalyticsService;
 use App\Services\AnomalyDetector;
 use App\Services\EmergencyFundService;
@@ -32,6 +33,8 @@ class DashboardController extends Controller
         $cash = $finance->cash($user);
         $portValue = $portfolio['value'];
         $loanOwed = (float) $user->loans()->where('kind', 'owe')->sum('balance');
+        // majetok financovaný úvermi (auto na lízing…) — protiváha dlhu
+        $assets = Loan::assetsOf($user);
 
         // Obdobím riadené: príjmy/výdavky/úspory, porovnanie s minulým obdobím
         $sum = $analytics->summary($user, $period);
@@ -49,8 +52,9 @@ class DashboardController extends Controller
             'dataRange' => $analytics->dataRange($user),
             'accounts' => $user->accounts()->orderBy('name')->get(['id', 'name']),
             'stats' => [
-                'netWorth' => $cash + $portValue - $loanOwed,
-                'grossWorth' => $cash + $portValue,
+                'netWorth' => $cash + $portValue + $assets - $loanOwed,
+                'grossWorth' => $cash + $portValue + $assets,
+                'assets' => $assets,
                 'cash' => $cash,
                 'income' => $sum['income'],
                 'expense' => $sum['expense'],

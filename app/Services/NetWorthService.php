@@ -8,7 +8,8 @@ use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 
 /**
- * Séria čistého imania (mesačná, týždenná alebo denná) = hotovosť + portfólio − dlhy.
+ * Séria čistého imania (mesačná, týždenná alebo denná) = hotovosť + portfólio
+ * + majetok financovaný úvermi − dlhy.
  * Hotovosť sa rekonštruuje spätne z aktuálnych zostatkov a tokov transakcií,
  * portfólio z PortfolioHistoryService, dlhy sa odhadujú spätne zo splátok a úroku
  * (od začiatku úveru, predtým 0).
@@ -109,6 +110,7 @@ class NetWorthService
         $bought = $this->boughtSeries($user, $start, $keyOf);
         $invest = $this->investSeries($user, $keys, $history);
         $debt = $this->debtSeries($user, $buckets);
+        $assets = $this->assetSeries($user, $buckets);
 
         $series = [];
         foreach ($buckets as $key => [$from, $to, $label]) {
@@ -120,7 +122,8 @@ class NetWorthService
                 'cash' => round($cash[$key], 2),
                 'invest' => round($invest[$key], 2),
                 'debt' => round($debt[$key], 2),
-                'value' => round($cash[$key] + $invest[$key] - $debt[$key], 2),
+                'assets' => round($assets[$key], 2),
+                'value' => round($cash[$key] + $invest[$key] + $assets[$key] - $debt[$key], 2),
                 // toky v období → rozklad zmeny oproti predošlému bodu
                 'income' => round($income[$key] ?? 0, 2),
                 'expense' => round($expense[$key] ?? 0, 2),
@@ -260,6 +263,27 @@ class NetWorthService
                 $sum += min($est, $cap);
             }
             $out[$key] = $sum;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Majetok financovaný úvermi po obdobiach — od začiatku úveru, s ročnou
+     * stratou hodnoty. Posledné obdobie sa oceňuje k dnešku, nie ku koncu mesiaca.
+     *
+     * @param  array<string, array{0: CarbonImmutable, 1: CarbonImmutable, 2: string}>  $buckets
+     * @return array<string, float>
+     */
+    protected function assetSeries(User $user, array $buckets): array
+    {
+        $loans = $user->loans()->where('kind', 'owe')->whereNotNull('asset_value')->get();
+        $today = CarbonImmutable::today();
+
+        $out = [];
+        foreach ($buckets as $key => [, $to]) {
+            $at = $to->gt($today) ? $today : $to;
+            $out[$key] = (float) $loans->sum(fn ($loan) => $loan->assetValueAt($at));
         }
 
         return $out;

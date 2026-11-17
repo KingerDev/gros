@@ -26,7 +26,7 @@ class LoanController extends Controller
             'totals' => [
                 'owed' => (float) $loans->where('kind', 'owe')->sum('balance'),
                 'lent' => (float) $loans->where('kind', 'lent')->sum('balance'),
-                'monthlyPayment' => (float) $loans->where('kind', 'owe')->sum('payment'),
+                'monthlyPayment' => (float) $loans->where('kind', 'owe')->where('balance', '>', 0)->sum('payment'),
             ],
             // splátkový plán + porovnanie „doplatiť skôr vs. investovať"
             'plan' => $plans->forUser($user, $extra),
@@ -41,6 +41,8 @@ class LoanController extends Controller
         $palette = config('gros.palette');
         $data['color'] = $data['kind'] === 'lent' ? '#2ba35a' : $palette[$count % count($palette)];
 
+        $data['asset_valued_at'] = isset($data['asset_value']) ? now()->toDateString() : null;
+
         $request->user()->loans()->create($data);
 
         return back()->with('success', 'Úver pridaný.');
@@ -50,7 +52,13 @@ class LoanController extends Controller
     {
         abort_unless($loan->user_id === $request->user()->id, 403);
 
-        $loan->update($this->validated($request));
+        $data = $this->validated($request);
+        // formulár posiela dnešnú hodnotu (pôvodnú po odpise, alebo prepísanú),
+        // takže každé uloženie je ocenenie k dnešku
+        $data['asset_value'] ??= null;
+        $data['asset_valued_at'] = $data['asset_value'] === null ? null : now()->toDateString();
+
+        $loan->update($data);
 
         return back()->with('success', 'Úver upravený.');
     }
@@ -78,6 +86,8 @@ class LoanController extends Controller
             'rate' => ['required', 'numeric', 'min:0'],
             'next_payment' => ['required', 'date'],
             'started_at' => ['nullable', 'date', 'before_or_equal:today'],
+            'asset_value' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
+            'asset_depreciation' => ['nullable', 'numeric', 'min:0', 'max:99'],
             'account_id' => ['nullable', Rule::exists('accounts', 'id')->where('user_id', $userId)],
             'category_id' => ['nullable', Rule::exists('categories', 'id')->where('user_id', $userId)],
         ]);

@@ -150,7 +150,6 @@ class RetirementService
         $thisYear = CarbonImmutable::today()->year;
         $years = $p['year'] - $thisYear;
         $horizon = $years + self::LOOKAHEAD_YEARS;
-        $swr = $p['withdrawal'] / 100;
 
         // krypto sa buď zhodnocuje so zvyškom (stocks), alebo drží dnešnú
         // hodnotu (flat — pripočíta sa ku každému roku), alebo sa neráta
@@ -158,6 +157,9 @@ class RetirementService
         $core = $p['crypto_mode'] === 'stocks' ? $startValue : $startValue - $crypto;
         $flat = $p['crypto_mode'] === 'flat' ? $crypto : 0.0;
         $counted = $core + $flat;
+
+        $p = $this->alignWithdrawalToFreedom($p, $core, $flat, $horizon, $thisYear);
+        $swr = $p['withdrawal'] / 100;
 
         $fire = $this->fireNumber($p);
         // časť cieľa pokryje krypto s pevnou hodnotou; zvyšok musí dorásť
@@ -234,6 +236,42 @@ class RetirementService
             'contributed' => round($this->contributedAt($counted, $p, $years), 2),
             'freedom' => $freedom,
         ];
+    }
+
+    /**
+     * Odporúčaná miera výberu závisí od dĺžky dôchodku — a tá od roku, keď
+     * sa naozaj prestane pracovať. Ak rok slobody vyjde skôr než plánovaný
+     * odchod, dôchodok je dlhší a 4 % by boli priveľa. Preto sa berie najvyššia
+     * miera, ktorá sedí sama so sebou: cieľ, ktorý z nej vyjde, sa dosiahne
+     * v roku, pre ktorý je ešte primeraná. Vlastnej miery sa to netýka.
+     *
+     * @param  array<string, mixed>  $p
+     * @return array<string, mixed>
+     */
+    protected function alignWithdrawalToFreedom(array $p, float $core, float $flat, int $horizon, int $thisYear): array
+    {
+        if (! $p['withdrawal_is_recommended'] || $p['birth_year'] === null || $p['spending'] === null || $p['spending'] <= 0) {
+            return $p;
+        }
+
+        foreach ([4.0, 3.5, 3.25] as $rate) {
+            if ($rate > $p['withdrawal']) {
+                continue;
+            }
+            $target = max(0, $p['spending'] * 12 / ($rate / 100) - $flat);
+            $reached = $this->freedomYear($core, $p, self::SCENARIOS['mid']['return'], $target, $horizon, $thisYear);
+            $stopYear = min($p['year'], $reached ?? $p['year']);
+            $needed = $this->recommendedWithdrawal($p['birth_year'], $stopYear);
+
+            if ($needed['rate'] >= $rate || $rate === 3.25) {
+                $p['withdrawal'] = $rate;
+                $p['withdrawal_recommended'] = ['rate' => $rate, 'duration' => $needed['duration'], 'age' => $needed['age']];
+
+                return $p;
+            }
+        }
+
+        return $p;
     }
 
     /**

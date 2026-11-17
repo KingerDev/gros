@@ -218,7 +218,7 @@ class EmergencyFundService
             }
         }
 
-        $loans = $user->loans()->where('kind', 'owe')->where('payment', '>', 0)
+        $loans = $user->loans()->where('kind', 'owe')->where('payment', '>', 0)->where('balance', '>', 0)
             ->get(['id', 'name', 'payment', 'next_payment', 'color'])
             ->map(fn ($l) => [
                 'name' => $l->name,

@@ -30,6 +30,7 @@ interface NetWorthMonth {
     cash: number;
     invest: number;
     debt: number;
+    assets: number;
     value: number;
     income: number;
     expense: number;
@@ -83,7 +84,7 @@ const props = defineProps<{
     period: { key: string; ref: string | null; from: string | null; to: string | null; label: string; auto: boolean };
     dataRange: { min: string | null; max: string | null };
     accounts: { id: number; name: string }[];
-    stats: { netWorth: number; grossWorth: number; cash: number; income: number; expense: number; saved: number; savedPct: number };
+    stats: { netWorth: number; grossWorth: number; assets: number; cash: number; income: number; expense: number; saved: number; savedPct: number };
     prevStats: { label: string; income: number; expense: number; saved: number } | null;
     netWorthSeries: NetWorthMonth[];
     netWorthRange: number;
@@ -182,6 +183,7 @@ function nwParts(series: NetWorthMonth[]): NwPart[] {
             value: invest,
             note: bought !== 0 ? `zmena ceny ${signed(invest - bought)}, ${bought > 0 ? 'nákupy' : 'predaje'} ${signed(bought)}` : undefined,
         },
+        { label: 'Majetok', value: last.assets - first.assets, note: last.assets < first.assets ? 'strata hodnoty' : undefined },
         { label: first.debt >= last.debt ? 'Splatené dlhy' : 'Nové dlhy', value: first.debt - last.debt },
     ];
     return parts.filter((p) => Math.abs(p.value) >= 0.5);
@@ -363,7 +365,8 @@ const planColor = computed(() =>
                     </div>
                     <div style="font-size: 12px; font-weight: 600; opacity: 0.88; margin-top: 8px">
                         Hotovosť {{ eurS(stats.cash) }} + investície {{ eur(portfolio.value)
-                        }}<template v-if="loanOwed > 0"> − dlhy {{ eur(loanOwed) }}</template>
+                        }}<template v-if="stats.assets > 0"> + majetok {{ eur(stats.assets) }}</template
+                        ><template v-if="loanOwed > 0"> − dlhy {{ eur(loanOwed) }}</template>
                     </div>
                 </div>
 
@@ -768,6 +771,9 @@ const planColor = computed(() =>
                         >
                         <span
                             >Investície <strong style="color: #20212e">{{ eur(portfolio.value) }}</strong></span
+                        >
+                        <span v-if="stats.assets > 0"
+                            >Majetok <strong style="color: #20212e">{{ eur(stats.assets) }}</strong></span
                         >
                         <span v-if="loanOwed > 0"
                             >Dlhy <strong style="color: #e8544e">−{{ eur(loanOwed) }}</strong></span

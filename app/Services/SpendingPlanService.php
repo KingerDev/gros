@@ -82,12 +82,17 @@ class SpendingPlanService
         $subs = $user->subscriptions()->get(['amount', 'cycle'])
             ->sum(fn ($s) => $s->cycle === 'yearly' ? (float) $s->amount / 12 : (float) $s->amount);
 
-        $loans = (float) $user->loans()->where('kind', 'owe')->sum('payment');
+        // splatený úver už nič nestojí, aj keď v zozname ostal
+        $loans = (float) $user->loans()->where('kind', 'owe')->where('balance', '>', 0)->sum('payment');
 
         return (float) $subs + $loans;
     }
 
-    /** Odhad mesačného príjmu = priemer príjmov za posledné 3 ukončené mesiace s dátami. */
+    /**
+     * Odhad mesačného príjmu = priemer za posledné 3 ukončené mesiace, v ktorých
+     * bol nejaký pohyb. Mesiac bez príjmu sa ráta ako nula — pri nepravidelnom
+     * zárobku je súčasťou priemeru. Pôžičky a iné presuny nie sú príjem.
+     */
     protected function estimatedMonthlyIncome(User $user): float
     {
         $today = CarbonImmutable::today();
@@ -96,14 +101,14 @@ class SpendingPlanService
 
         for ($i = 1; $i <= 3; $i++) {
             $m = $today->subMonthsNoOverflow($i);
-            $inc = (float) $user->transactions()->analyzed()
-                ->where('type', 'income')
-                ->whereDate('date', '>=', $m->startOfMonth()->toDateString())->whereDate('date', '<=', $m->endOfMonth()->toDateString())
-                ->sum('amount');
-            if ($inc > 0) {
-                $sum += $inc;
-                $counted++;
+            $inMonth = fn ($q) => $q->whereDate('date', '>=', $m->startOfMonth()->toDateString())->whereDate('date', '<=', $m->endOfMonth()->toDateString());
+            if (! $inMonth($user->transactions()->analyzed())->exists()) {
+                continue; // mesiac bez záznamov = ešte sa neevidovalo, nie nulový príjem
             }
+            $sum += (float) $inMonth($this->classifier->excludeSavings($user->transactions()->analyzed(), $user))
+                ->where('type', 'income')
+                ->sum('amount');
+            $counted++;
         }
 
         return $counted > 0 ? $sum / $counted : 0.0;

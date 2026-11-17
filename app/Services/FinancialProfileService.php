@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Loan;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 
@@ -40,6 +41,7 @@ class FinancialProfileService
         $portfolio = $this->finance->portfolio($user)['value'];
         $cash = $this->finance->cash($user);
         $debt = (float) $user->loans()->where('kind', 'owe')->sum('balance');
+        $assets = Loan::assetsOf($user);
 
         return [
             // merané z transakcií
@@ -63,7 +65,9 @@ class FinancialProfileService
                 'portfolio' => round($portfolio, 2),
                 'cash' => round($cash, 2),
                 'debt' => round($debt, 2),
-                'net_worth' => round($cash + $portfolio - $debt, 2),
+                // majetok financovaný úvermi; do dôchodkového plánu nevstupuje
+                'financed_assets' => round($assets, 2),
+                'net_worth' => round($cash + $portfolio + $assets - $debt, 2),
             ],
             'series' => $months,
         ];

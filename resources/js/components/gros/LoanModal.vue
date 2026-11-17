@@ -15,6 +15,8 @@ interface LoanEdit {
     rate: number | string;
     next_payment: string;
     started_at: string | null;
+    asset_value_now?: number | null;
+    asset_depreciation?: number | string | null;
     account_id: number | null;
     category_id: number | null;
 }
@@ -40,6 +42,8 @@ const form = useForm<{
     rate: string;
     next_payment: string;
     started_at: string;
+    asset_value: string;
+    asset_depreciation: string;
     account_id: number | null;
     category_id: number | null;
 }>({
@@ -51,6 +55,9 @@ const form = useForm<{
     rate: s(props.loan?.rate),
     next_payment: props.loan?.next_payment?.slice(0, 10) ?? new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     started_at: props.loan?.started_at?.slice(0, 10) ?? '',
+    // dnešná (už odpísaná) hodnota — prepísaním vznikne nové ocenenie
+    asset_value: s(props.loan?.asset_value_now ?? undefined),
+    asset_depreciation: s(props.loan?.asset_depreciation ?? undefined),
     account_id: props.loan?.account_id ?? props.accounts[0]?.id ?? null,
     category_id: props.loan?.category_id ?? null,
 });
@@ -69,25 +76,34 @@ const today = new Date().toISOString().slice(0, 10);
 
 function segStyle(v: string) {
     const active = form.kind === v;
-    return { flex: '1', padding: '11px', borderRadius: '10px', fontSize: '14px', fontWeight: 700, color: active ? '#20212e' : '#8a8c9a', background: active ? '#fff' : 'transparent', boxShadow: active ? '0 2px 8px rgba(60,55,40,.08)' : 'none' };
+    return {
+        flex: '1',
+        padding: '11px',
+        borderRadius: '10px',
+        fontSize: '14px',
+        fontWeight: 700,
+        color: active ? '#20212e' : '#8a8c9a',
+        background: active ? '#fff' : 'transparent',
+        boxShadow: active ? '0 2px 8px rgba(60,55,40,.08)' : 'none',
+    };
 }
 
 const num2 = (v: string) => parseFloat(String(v).replace(/\s/g, '').replace(',', '.')) || 0;
 
 function submit() {
-    form
-        .transform((d) => ({
-            ...d,
-            balance: num2(d.balance),
-            principal: num2(d.principal) || num2(d.balance),
-            payment: num2(d.payment),
-            rate: num2(d.rate),
-            started_at: d.started_at || null,
-        }))
-        .submit(editing.value ? 'put' : 'post', editing.value ? `/loans/${props.loan!.id}` : '/loans', {
-            preserveScroll: true,
-            onSuccess: () => emit('close'),
-        });
+    form.transform((d) => ({
+        ...d,
+        balance: num2(d.balance),
+        principal: num2(d.principal) || num2(d.balance),
+        payment: num2(d.payment),
+        rate: num2(d.rate),
+        started_at: d.started_at || null,
+        asset_value: d.kind === 'owe' && d.asset_value.trim() !== '' ? num2(d.asset_value) : null,
+        asset_depreciation: d.kind === 'owe' && d.asset_value.trim() !== '' ? num2(d.asset_depreciation) : null,
+    })).submit(editing.value ? 'put' : 'post', editing.value ? `/loans/${props.loan!.id}` : '/loans', {
+        preserveScroll: true,
+        onSuccess: () => emit('close'),
+    });
 }
 
 function destroy() {
@@ -138,6 +154,35 @@ function destroy() {
         <div v-if="form.errors.started_at" style="color: #e8544e; font-size: 12px; font-weight: 600; margin: -8px 0 16px">
             Začiatok nemôže byť v budúcnosti.
         </div>
+        <div v-if="form.kind === 'owe'" style="margin-bottom: 16px">
+            <div style="display: flex; gap: 12px; flex-wrap: wrap">
+                <div style="flex: 1; min-width: 130px">
+                    <label class="gros-label">Hodnota majetku dnes (€)</label>
+                    <input
+                        v-model="form.asset_value"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="nevyplnené"
+                        class="gros-input"
+                        style="font-weight: 700"
+                    />
+                </div>
+                <div style="flex: 1; min-width: 130px">
+                    <label class="gros-label">Ročná strata hodnoty (%)</label>
+                    <input
+                        v-model="form.asset_depreciation"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="napr. 15"
+                        class="gros-input"
+                        style="font-weight: 700"
+                    />
+                </div>
+            </div>
+            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 6px">
+                Vec, ktorú úver spláca — auto, byt. Ráta sa do čistého imania ako protiváha dlhu. Koľko by si za ňu dnes dostal, nie koľko stála.
+            </div>
+        </div>
         <div style="margin-bottom: 16px">
             <label class="gros-label">Účet (automatická splátka)</label>
             <select v-model="form.account_id" class="gros-select">
@@ -154,10 +199,29 @@ function destroy() {
             <button
                 v-if="editing"
                 type="button"
-                style="flex-shrink: 0; background: #fdeaea; color: #e8544e; font-weight: 800; font-size: 15px; padding: 15px 18px; border-radius: 14px"
+                style="
+                    flex-shrink: 0;
+                    background: #fdeaea;
+                    color: #e8544e;
+                    font-weight: 800;
+                    font-size: 15px;
+                    padding: 15px 18px;
+                    border-radius: 14px;
+                "
                 @click="destroy"
             >
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></svg>
+                <svg
+                    width="17"
+                    height="17"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                >
+                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+                </svg>
             </button>
             <button
                 type="button"

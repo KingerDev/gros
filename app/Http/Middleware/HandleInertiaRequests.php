@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Loan;
 use App\Models\User;
 use App\Support\DefaultCategories;
 use Illuminate\Http\Request;
@@ -85,7 +86,7 @@ class HandleInertiaRequests extends Middleware
         return [
             'cash' => $cash,
             'portfolio' => $portfolio,
-            'netWorth' => $cash + $portfolio - $debt,
+            'netWorth' => $cash + $portfolio + Loan::assetsOf($user) - $debt,
             'accountCount' => $user->accounts()->count(),
         ];
     }

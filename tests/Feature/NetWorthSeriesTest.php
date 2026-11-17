@@ -359,4 +359,57 @@ class NetWorthSeriesTest extends TestCase
         CarbonImmutable::setTestNow();
         parent::tearDown();
     }
+
+    public function test_a_financed_asset_offsets_the_debt_and_loses_value_over_time(): void
+    {
+        $start = CarbonImmutable::today()->startOfMonth()->subMonths(2);
+        $loan = Loan::create([
+            'user_id' => $this->user->id, 'kind' => 'owe', 'name' => 'Auto',
+            'balance' => 9_200, 'principal' => 10_000, 'payment' => 400, 'rate' => 0,
+            'next_payment' => CarbonImmutable::today()->addMonth()->toDateString(),
+            'started_at' => $start->toDateString(), 'color' => '#4c8dff',
+            'asset_value' => 12_000, 'asset_valued_at' => CarbonImmutable::today()->toDateString(), 'asset_depreciation' => 15,
+        ]);
+
+        $series = $this->seriesFrom(5);
+        $now = $series[CarbonImmutable::today()->format('Y-m')];
+        $before = $series[$start->subMonth()->format('Y-m')];
+        $atStart = $series[$start->format('Y-m')];
+
+        // dnes: hotovosť + auto − dlh
+        $this->assertSame(12_000.0, $now['assets']);
+        $this->assertEqualsWithDelta($now['cash'] + 12_000 - 9_200, $now['value'], 0.01);
+        // pred kúpou auto neexistovalo, po nej bolo o niečo cennejšie než dnes
+        $this->assertSame(0.0, $before['assets']);
+        $this->assertGreaterThan(12_000.0, $atStart['assets']);
+        // o rok stratí 15 %
+        $this->assertEqualsWithDelta(10_200.0, $loan->assetValueAt(CarbonImmutable::today()->addDays(365)), 15.0);
+
+        $this->actingAs($this->user)->get('/dashboard')->assertInertia(fn (Assert $page) => $page
+            ->where('stats.assets', fn ($v) => abs($v - 12_000) < 0.01)
+            ->where('stats.netWorth', fn ($v) => abs($v - (3_000 + 12_000 - 9_200)) < 0.01));
+    }
+
+    public function test_saving_a_loan_revalues_its_asset_as_of_today(): void
+    {
+        $loan = Loan::create([
+            'user_id' => $this->user->id, 'kind' => 'owe', 'name' => 'Auto',
+            'balance' => 9_200, 'principal' => 10_000, 'payment' => 400, 'rate' => 0,
+            'next_payment' => CarbonImmutable::today()->addMonth()->toDateString(), 'color' => '#4c8dff',
+        ]);
+        $payload = [
+            'kind' => 'owe', 'name' => 'Auto', 'balance' => 9_200, 'principal' => 10_000, 'payment' => 400, 'rate' => 0,
+            'next_payment' => CarbonImmutable::today()->addMonth()->toDateString(),
+        ];
+
+        $this->actingAs($this->user)->put("/loans/{$loan->id}", $payload + ['asset_value' => 15_000, 'asset_depreciation' => 12])->assertSessionHasNoErrors();
+        $loan->refresh();
+        $this->assertSame(15_000.0, $loan->asset_value_now);
+        $this->assertSame(CarbonImmutable::today()->toDateString(), $loan->asset_valued_at->toDateString());
+
+        // bez hodnoty sa majetok zruší
+        $this->actingAs($this->user)->put("/loans/{$loan->id}", $payload)->assertSessionHasNoErrors();
+        $this->assertNull($loan->refresh()->asset_value);
+        $this->assertSame(0.0, Loan::assetsOf($this->user));
+    }
 }

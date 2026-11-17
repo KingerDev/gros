@@ -16,6 +16,8 @@ interface Loan {
     rate: number | string;
     next_payment: string;
     started_at: string | null;
+    asset_value_now: number | null;
+    asset_depreciation: number | string | null;
     color: string;
     account_id: number | null;
     category_id: number | null;
@@ -252,6 +254,13 @@ function showProgress(l: Loan): boolean {
                             <span>z {{ eur(Number(l.principal)) }}</span>
                         </div>
                     </template>
+                    <div v-if="l.kind === 'owe' && l.asset_value_now" style="font-size: 11.5px; color: #6a6c7a; font-weight: 600; margin-top: 12px">
+                        Hodnota majetku <strong style="color: #20212e">{{ eur(l.asset_value_now) }}</strong>
+                        <template v-if="Number(l.asset_value_now) !== Number(l.balance)">
+                            · {{ Number(l.asset_value_now) >= Number(l.balance) ? 'nad dlhom o' : 'pod dlhom o' }}
+                            {{ eur(Math.abs(Number(l.asset_value_now) - Number(l.balance))) }}
+                        </template>
+                    </div>
                     <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 12px; display: flex; align-items: center; gap: 6px">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                             <rect x="4" y="5" width="16" height="16" rx="3" />

@@ -123,4 +123,37 @@ class SpendingPlanTest extends TestCase
         // pred mesiacom: (10 000 + 500) / 1,01 = 10 396 €, nie 10 500 €
         $this->assertEqualsWithDelta(10_396.04, $prev['debt'], 0.01);
     }
+
+    public function test_a_paid_off_loan_is_no_longer_a_fixed_cost(): void
+    {
+        Loan::create([
+            'user_id' => $this->user->id, 'kind' => 'owe', 'name' => 'Splatený',
+            'balance' => 0, 'principal' => 5_000, 'payment' => 400, 'rate' => 0,
+            'next_payment' => CarbonImmutable::today()->addMonth()->toDateString(), 'color' => '#4c8dff',
+        ]);
+
+        $this->assertSame(0.0, app(SpendingPlanService::class)->current($this->user)['fixed']);
+    }
+
+    public function test_the_income_estimate_counts_a_month_without_income_and_skips_borrowed_money(): void
+    {
+        $this->user->update(['monthly_income' => null]);
+        $borrowed = Category::create([
+            'user_id' => $this->user->id, 'name' => 'Pôžičky', 'type' => 'income', 'is_savings' => true,
+            'color' => '#fab005', 'icon' => '📥', 'position' => 1,
+        ]);
+        $month = fn (int $ago) => CarbonImmutable::today()->subMonthsNoOverflow($ago)->startOfMonth()->addDays(4)->toDateString();
+        $tx = fn (string $type, float $amount, string $date, ?int $cat = null) => Transaction::create([
+            'user_id' => $this->user->id, 'account_id' => $this->account->id, 'category_id' => $cat,
+            'type' => $type, 'amount' => $amount, 'date' => $date,
+        ]);
+
+        $tx('income', 900, $month(1));
+        $tx('income', 500, $month(1), $borrowed->id); // pôžička nie je zárobok
+        $tx('expense', 50, $month(2));               // mesiac bez príjmu, ale evidovaný
+        $tx('income', 600, $month(3));
+
+        // (900 + 0 + 600) / 3
+        $this->assertSame(500.0, app(SpendingPlanService::class)->current($this->user)['income']);
+    }
 }

@@ -679,4 +679,28 @@ class RetirementTest extends TestCase
                 ->where('plan.crypto_mode', 'exclude')
             );
     }
+
+    public function test_reaching_freedom_early_lowers_the_recommended_withdrawal_rate(): void
+    {
+        $year = CarbonImmutable::today()->year;
+        // odchod v 65 → 25 rokov dôchodku → 4 %; lenže sloboda vyjde dávno predtým
+        $early = $this->project(400_000, ['year' => $year + 35, 'birth_year' => $year - 30, 'monthly' => 1_500, 'spending' => 1_500]);
+
+        $this->assertLessThan($year + 15, $early['freedom']['year']);
+        $this->assertLessThan(4.0, $early['params']['withdrawal']);
+        // miera sedí s dĺžkou dôchodku od roku slobody
+        $age = $early['freedom']['year'] - ($year - 30);
+        $expected = app(RetirementService::class)->recommendedWithdrawal($year - 30, $early['freedom']['year'])['rate'];
+        $this->assertGreaterThan(30, RetirementService::PLAN_TO_AGE - $age);
+        $this->assertLessThanOrEqual($expected, $early['params']['withdrawal']);
+        $this->assertEqualsWithDelta(1_500 * 12 / ($early['params']['withdrawal'] / 100), $early['freedom']['fire_number'], 0.01);
+
+        // kto slobodu pred plánovaným odchodom nedosiahne, ostáva pri 4 %
+        $late = $this->project(0, ['year' => $year + 35, 'birth_year' => $year - 30, 'monthly' => 100, 'spending' => 2_000]);
+        $this->assertSame(4.0, $late['params']['withdrawal']);
+
+        // vlastná miera sa neprepisuje
+        $own = $this->project(400_000, ['year' => $year + 35, 'birth_year' => $year - 30, 'monthly' => 1_500, 'spending' => 1_500, 'withdrawal' => 4]);
+        $this->assertSame(4.0, $own['params']['withdrawal']);
+    }
 }
