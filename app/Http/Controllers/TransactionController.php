@@ -29,7 +29,7 @@ class TransactionController extends Controller
         // filter typu a CSV export si nad načítaným zoznamom robí frontend.
         $transactions = $period->apply(
             $user->transactions()
-                ->with(['account:id,name,color', 'toAccount:id,name,color', 'refunds:id,refund_for_id,amount,date,note,account_id'])
+                ->with(['account:id,name,color', 'toAccount:id,name,color', 'refunds:id,refund_for_id,amount,date,note,account_id', 'receipt.items'])
         )
             ->orderByDesc('date')
             ->orderByDesc('id')
@@ -42,6 +42,8 @@ class TransactionController extends Controller
             'accounts' => $user->accounts()->orderBy('name')->get(['id', 'name']),
             // presuny do portfólia sa v súčte výdavkov ukazujú zvlášť — nie sú minuté
             'savingsCategoryIds' => $classifier->savingsCategoryIds($user),
+            // kategórie položiek z bločkov (pevný zoznam, nie kategórie transakcií)
+            'itemCategories' => config('receipts.categories'),
         ]);
     }
 

@@ -1,0 +1,57 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
+
+/**
+ * Bloček (PDF) priložený k výdavku a položky, ktoré sa z neho vyčítali.
+ */
+class Receipt extends Model
+{
+    public const STATUS_OK = 'ok';
+
+    /** Súčet položiek nesedí so sumou dokladu — položky treba skontrolovať. */
+    public const STATUS_MISMATCH = 'mismatch';
+
+    public const STATUS_FAILED = 'failed';
+
+    protected $fillable = [
+        'user_id', 'transaction_id', 'uid', 'merchant', 'issued_at', 'total',
+        'file_path', 'original_name', 'status', 'error',
+    ];
+
+    protected $casts = [
+        'issued_at' => 'datetime',
+        'total' => 'decimal:2',
+    ];
+
+    // cesta k súboru je interná — von ide len cez ReceiptController@file
+    protected $hidden = ['file_path'];
+
+    protected static function booted(): void
+    {
+        // súbor nemá zmysel bez záznamu
+        static::deleted(function (Receipt $receipt) {
+            Storage::disk(config('receipts.disk'))->delete($receipt->file_path);
+        });
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function transaction(): BelongsTo
+    {
+        return $this->belongsTo(Transaction::class);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(ReceiptItem::class)->orderBy('position')->orderBy('id');
+    }
+}

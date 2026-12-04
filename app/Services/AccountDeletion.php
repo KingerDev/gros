@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Receipt;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
@@ -25,6 +26,9 @@ class AccountDeletion
 
         DB::transaction(function () use ($user) {
             $id = $user->id;
+
+            // bločky cez model — spolu so záznamom zmizne aj nahraté PDF
+            Receipt::where('user_id', $id)->get()->each->delete();
 
             // poradie: najprv to, čo odkazuje na účty, kategórie a udalosti
             DB::table('transactions')->where('user_id', $id)->update(['refund_for_id' => null]);

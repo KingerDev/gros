@@ -93,6 +93,11 @@ class User extends Authenticatable
         return $this->hasMany(Goal::class);
     }
 
+    public function receipts(): HasMany
+    {
+        return $this->hasMany(Receipt::class);
+    }
+
     public function pushTokens(): HasMany
     {
         return $this->hasMany(PushToken::class);

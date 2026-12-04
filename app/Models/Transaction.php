@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Facades\DB;
 
@@ -31,6 +32,14 @@ class Transaction extends Model
     ];
 
     protected $appends = ['net_amount'];
+
+    protected static function booted(): void
+    {
+        // cez model, nie DB kaskádu — nech sa zmaže aj PDF bločku
+        static::deleting(function (Transaction $transaction) {
+            $transaction->receipt?->delete();
+        });
+    }
 
     /**
      * Len transakcie, ktoré vstupujú do analýz a rozpočtov.
@@ -126,5 +135,11 @@ class Transaction extends Model
     public function refunds(): HasMany
     {
         return $this->hasMany(Transaction::class, 'refund_for_id')->orderBy('date')->orderBy('id');
+    }
+
+    /** Bloček priložený k výdavku (položky nákupu). */
+    public function receipt(): HasOne
+    {
+        return $this->hasOne(Receipt::class);
     }
 }

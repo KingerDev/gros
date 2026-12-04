@@ -2,6 +2,7 @@
 import AddButton from '@/components/gros/AddButton.vue';
 import ExclusionModal from '@/components/gros/ExclusionModal.vue';
 import PeriodSelector from '@/components/gros/PeriodSelector.vue';
+import ReceiptModal from '@/components/gros/ReceiptModal.vue';
 import RefundModal from '@/components/gros/RefundModal.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import TxnTags from '@/components/gros/TxnTags.vue';
@@ -39,6 +40,8 @@ interface Txn {
     refunded_amount: number | string;
     net_amount: number;
     refunds?: RefundRow[];
+    // bloček s položkami nákupu (detail typov je v ReceiptModal)
+    receipt?: { id: number; status: 'ok' | 'mismatch' | 'failed'; items: { name: string; raw_name: string }[] } | null;
     account: AccountRef | null;
     to_account: AccountRef | null;
 }
@@ -49,6 +52,7 @@ const props = defineProps<{
     period: { key: string; ref: string | null; from: string | null; to: string | null; label: string };
     dataRange: { min: string | null; max: string | null };
     savingsCategoryIds: number[];
+    itemCategories: Record<string, string>;
 }>();
 
 const { eur, primary, categoryById, catName, catColor, catGlyph, hexToRgba, formatDate, events, eventById } = useGros();
@@ -94,6 +98,7 @@ function haystack(t: Txn): string {
             eventById(t.event_id)?.name ?? '',
             t.exclusion_reason ?? '',
             (t.refunds ?? []).map((r) => r.note ?? '').join(' '),
+            (t.receipt?.items ?? []).map((i) => `${i.name} ${i.raw_name}`).join(' '),
             t.date,
             formatDate(t.date),
             amount.toFixed(2),
@@ -246,6 +251,9 @@ function onRowClick(t: Txn) {
 
 // Držíme id, nie objekt — po rozpárovaní vrátenia sa modal prekreslí z čerstvých props
 const refundTxnId = ref<number | null>(null);
+// cez id, nie objekt — po nahratí bločku sa modal prekreslí s čerstvými dátami
+const receiptTxnId = ref<number | null>(null);
+const receiptTxn = computed(() => props.transactions.find((t) => t.id === receiptTxnId.value) ?? null);
 const refundTxn = computed(() => props.transactions.find((t) => t.id === refundTxnId.value) ?? null);
 
 /** Zaškrtnutie „vylúčiť" otvorí okienko s dôvodom; odškrtnutie vráti transakciu do analýzy hneď. */
@@ -721,6 +729,37 @@ function exportCsv() {
                             </div>
                         </div>
                         <button
+                            v-if="t.type === 'expense' && !t.refund_for_id && !selecting"
+                            type="button"
+                            style="
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 10px;
+                                background: transparent;
+                                display: flex;
+                                align-items: center;
+                                justify-content: center;
+                                flex-shrink: 0;
+                            "
+                            :style="{ color: !t.receipt ? '#c4c2ba' : t.receipt.status === 'ok' ? primary : '#e0a33d' }"
+                            :title="t.receipt ? 'Bloček a položky nákupu' : 'Priložiť bloček'"
+                            @click.stop="receiptTxnId = t.id"
+                        >
+                            <svg
+                                width="16"
+                                height="16"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2.2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            >
+                                <path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z" />
+                                <path d="M9 9h6M9 13h6" />
+                            </svg>
+                        </button>
+                        <button
                             v-if="t.type === 'expense' && !selecting"
                             type="button"
                             style="
@@ -854,6 +893,7 @@ function exportCsv() {
 
         <TransactionModal v-if="showModal" :accounts="accounts" :transaction="editTxn" @close="showModal = false" />
         <ExclusionModal v-if="excludeTxn" :transaction-id="excludeTxn.id" :reason="excludeTxn.exclusion_reason" @close="excludeTxn = null" />
+        <ReceiptModal v-if="receiptTxn" :transaction="receiptTxn" :item-categories="itemCategories" @close="receiptTxnId = null" />
         <RefundModal v-if="refundTxn" :transaction="refundTxn" :accounts="accounts" :candidates="transactions" @close="refundTxnId = null" />
     </GrosLayout>
 </template>

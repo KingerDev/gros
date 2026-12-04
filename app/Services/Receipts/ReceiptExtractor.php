@@ -1,0 +1,30 @@
+<?php
+
+namespace App\Services\Receipts;
+
+/**
+ * Z PDF bločku (alebo faktúry) vytiahne hlavičku a položky.
+ *
+ * Za rozhraním je model od Anthropicu; testy si ho nahrádzajú vlastným,
+ * aby nevolali API.
+ */
+interface ReceiptExtractor
+{
+    /**
+     * @return array{
+     *   is_receipt: bool,
+     *   merchant: ?string,
+     *   uid: ?string,
+     *   issued_at: ?string,
+     *   total: float|int,
+     *   items: list<array{
+     *     raw_name: string, name: string, category: string, kind: string,
+     *     quantity: float|int, unit: ?string, unit_price: float|int,
+     *     discount: float|int, total: float|int
+     *   }>
+     * }
+     *
+     * @throws ReceiptExtractionException keď sa doklad nepodarilo prečítať
+     */
+    public function extract(string $pdf): array;
+}

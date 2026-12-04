@@ -1,0 +1,180 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Receipt;
+use App\Models\ReceiptItem;
+use App\Models\Transaction;
+use App\Services\AnalyticsService;
+use App\Services\Receipts\DuplicateReceiptException;
+use App\Services\Receipts\ReceiptItemAnalytics;
+use App\Services\Receipts\ReceiptProcessor;
+use App\Support\Period;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class ReceiptController extends Controller
+{
+    /** Položky z bločkov: čo kupujem najviac a ako sa to mení. */
+    public function index(Request $request, ReceiptItemAnalytics $items, AnalyticsService $analytics): Response
+    {
+        $user = $request->user();
+        $period = Period::fromRequest($request);
+
+        return Inertia::render('gros/Items', [
+            'period' => $period->toArray(),
+            'dataRange' => $analytics->dataRange($user),
+            'itemCategories' => config('receipts.categories'),
+            ...$items->report($user, $period),
+        ]);
+    }
+
+    /** Nahrá PDF bločku k výdavku a hneď z neho vyčíta položky. Existujúci bloček nahradí. */
+    public function store(Request $request, Transaction $transaction, ReceiptProcessor $processor): RedirectResponse
+    {
+        abort_unless($transaction->user_id === $request->user()->id, 403);
+
+        if ($transaction->type !== 'expense' || $transaction->isRefund()) {
+            throw ValidationException::withMessages(['file' => 'Bloček sa dá priložiť len k výdavku.']);
+        }
+
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:pdf', 'max:5120'],
+        ], [
+            'file.mimes' => 'Nahraj bloček ako PDF.',
+            'file.max' => 'PDF môže mať najviac 5 MB.',
+        ]);
+
+        // čítanie dokladu je jedno volanie modelu — trvá sekundy, nie milisekundy
+        set_time_limit(120);
+
+        $file = $request->file('file');
+        $disk = Storage::disk(config('receipts.disk'));
+        $path = $file->storeAs('receipts/'.$transaction->user_id, Str::uuid().'.pdf', ['disk' => config('receipts.disk')]);
+        $name = Str::limit($file->getClientOriginalName(), 191, '');
+
+        // Nahradenie: záznam ostáva, mení sa len súbor — starý sa zahodí až po úspechu
+        $receipt = $transaction->receipt;
+        $oldPath = $receipt?->file_path;
+        $oldName = $receipt?->original_name;
+
+        if ($receipt) {
+            $receipt->update(['file_path' => $path, 'original_name' => $name]);
+        } else {
+            $receipt = Receipt::create([
+                'user_id' => $transaction->user_id,
+                'transaction_id' => $transaction->id,
+                'file_path' => $path,
+                'original_name' => $name,
+                'status' => Receipt::STATUS_FAILED,
+            ]);
+        }
+
+        try {
+            $processor->process($receipt);
+        } catch (DuplicateReceiptException $e) {
+            // nový súbor patrí inej transakcii — vráť všetko do pôvodného stavu
+            if ($oldPath) {
+                $receipt->update(['file_path' => $oldPath, 'original_name' => $oldName]);
+                $disk->delete($path);
+            } else {
+                $receipt->delete();
+            }
+
+            throw ValidationException::withMessages(['file' => $this->duplicateMessage($e)]);
+        }
+
+        if ($oldPath) {
+            $disk->delete($oldPath);
+
+            if ($receipt->status === Receipt::STATUS_FAILED) {
+                // položky starého súboru k novému nepatria
+                $receipt->items()->delete();
+                $receipt->update(['uid' => null, 'merchant' => null, 'issued_at' => null, 'total' => null]);
+            }
+        }
+
+        return back()->with(...$this->flash($receipt));
+    }
+
+    /** Znova prečíta už nahratý súbor (po chybe alebo keď položky nesedia). */
+    public function reprocess(Request $request, Receipt $receipt, ReceiptProcessor $processor): RedirectResponse
+    {
+        abort_unless($receipt->user_id === $request->user()->id, 403);
+
+        set_time_limit(120);
+
+        try {
+            $processor->process($receipt);
+        } catch (DuplicateReceiptException $e) {
+            throw ValidationException::withMessages(['file' => $this->duplicateMessage($e)]);
+        }
+
+        return back()->with(...$this->flash($receipt));
+    }
+
+    /** Pôvodné PDF — len vlastníkovi. */
+    public function file(Request $request, Receipt $receipt): StreamedResponse
+    {
+        abort_unless($receipt->user_id === $request->user()->id, 403);
+
+        $disk = Storage::disk(config('receipts.disk'));
+        abort_unless($disk->exists($receipt->file_path), 404);
+
+        return $disk->response($receipt->file_path, 'blocek-'.$receipt->id.'.pdf', ['Content-Type' => 'application/pdf']);
+    }
+
+    public function destroy(Request $request, Receipt $receipt): RedirectResponse
+    {
+        abort_unless($receipt->user_id === $request->user()->id, 403);
+
+        $receipt->delete();
+
+        return back()->with('success', 'Bloček odstránený.');
+    }
+
+    /**
+     * Oprava názvu alebo kategórie položky. Platí pre všetky položky s rovnakým
+     * textom na bločku — minulé aj budúce (ReceiptProcessor si ju pamätá).
+     */
+    public function updateItem(Request $request, ReceiptItem $item): RedirectResponse
+    {
+        abort_unless($item->receipt->user_id === $request->user()->id, 403);
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:191'],
+            'category' => ['required', Rule::in(array_keys(config('receipts.categories')))],
+        ]);
+
+        ReceiptItem::query()
+            ->where('raw_name', $item->raw_name)
+            ->whereIn('receipt_id', $request->user()->receipts()->select('id'))
+            ->update(['name' => Str::squish($data['name']), 'category' => $data['category']]);
+
+        return back()->with('success', 'Položka upravená.');
+    }
+
+    protected function duplicateMessage(DuplicateReceiptException $e): string
+    {
+        $date = $e->existing->transaction?->date?->format('d.m.Y');
+
+        return 'Tento bloček je už priložený k inej transakcii'.($date ? " ($date)" : '').'.';
+    }
+
+    /** @return array{0: string, 1: string} */
+    protected function flash(Receipt $receipt): array
+    {
+        return match ($receipt->status) {
+            Receipt::STATUS_OK => ['success', 'Bloček prečítaný.'],
+            Receipt::STATUS_MISMATCH => ['success', 'Bloček prečítaný, ale súčet položiek nesedí so sumou dokladu — skontroluj ho.'],
+            default => ['error', $receipt->error ?? 'Bloček sa nepodarilo prečítať.'],
+        };
+    }
+}

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Account;
+use App\Models\Receipt;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -87,6 +88,9 @@ class AccountController extends Controller
     public function destroy(Request $request, Account $account): RedirectResponse
     {
         abort_unless($account->user_id === $request->user()->id, 403);
+
+        // transakcie účtu zmaže DB kaskáda — bločky cez model, nech zmiznú aj ich PDF
+        Receipt::whereHas('transaction', fn ($q) => $q->where('account_id', $account->id))->get()->each->delete();
 
         $account->delete();
 

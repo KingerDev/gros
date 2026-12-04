@@ -16,6 +16,7 @@ use App\Http\Controllers\GoalController;
 use App\Http\Controllers\InvestmentController;
 use App\Http\Controllers\LoanController;
 use App\Http\Controllers\PurchaseController;
+use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReserveController;
 use App\Http\Controllers\RetirementController;
 use App\Http\Controllers\SubscriptionController;
@@ -41,6 +42,14 @@ Route::patch('transactions/{transaction}/exclusion', [TransactionController::cla
 Route::post('transactions/{transaction}/refunds', [TransactionController::class, 'storeRefund'])->name('transactions.refunds.store');
 Route::patch('transactions/{transaction}/refund-link', [TransactionController::class, 'refundLink'])->name('transactions.refund-link');
 Route::delete('transactions/{transaction}', [TransactionController::class, 'destroy'])->name('transactions.destroy');
+
+// Bločky k výdavkom a položky z nich
+Route::get('items', [ReceiptController::class, 'index'])->name('items.index');
+Route::post('transactions/{transaction}/receipt', [ReceiptController::class, 'store'])->middleware('throttle:20,1')->name('receipts.store');
+Route::get('receipts/{receipt}/file', [ReceiptController::class, 'file'])->name('receipts.file');
+Route::post('receipts/{receipt}/reprocess', [ReceiptController::class, 'reprocess'])->middleware('throttle:20,1')->name('receipts.reprocess');
+Route::delete('receipts/{receipt}', [ReceiptController::class, 'destroy'])->name('receipts.destroy');
+Route::patch('receipt-items/{item}', [ReceiptController::class, 'updateItem'])->name('receipt-items.update');
 
 // Investície
 Route::get('investments', [InvestmentController::class, 'index'])->name('investments.index');

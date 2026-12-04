@@ -1,0 +1,395 @@
+<script setup lang="ts">
+import Modal from '@/components/gros/Modal.vue';
+import { useGros } from '@/composables/useGros';
+import { router, useForm } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
+
+interface ReceiptItem {
+    id: number;
+    raw_name: string;
+    name: string;
+    category: string;
+    kind: 'item' | 'deposit' | 'discount';
+    quantity: number | string;
+    unit: string | null;
+    unit_price: number | string;
+    discount: number | string;
+    total: number | string;
+}
+interface Receipt {
+    id: number;
+    status: 'ok' | 'mismatch' | 'failed';
+    error: string | null;
+    merchant: string | null;
+    issued_at: string | null;
+    total: number | string | null;
+    original_name: string | null;
+    items: ReceiptItem[];
+}
+interface Txn {
+    id: number;
+    category_id: number | null;
+    amount: number | string;
+    date: string;
+    note: string | null;
+    receipt?: Receipt | null;
+}
+
+const props = defineProps<{
+    transaction: Txn;
+    /** Kategórie položiek (kľúč → názov) — pevný zoznam zo servera. */
+    itemCategories: Record<string, string>;
+}>();
+const emit = defineEmits<{ close: [] }>();
+
+const { eur, eurS, num, primary, primarySoft, catName, formatDate } = useGros();
+
+const receipt = computed(() => props.transaction.receipt ?? null);
+const items = computed(() => receipt.value?.items ?? []);
+const itemsSum = computed(() => items.value.reduce((s, i) => s + Number(i.total), 0));
+
+/** Suma na bločku sa líši od zapísanej transakcie (napr. platba stravnými lístkami, preklep). */
+const amountDiffers = computed(
+    () => receipt.value?.total != null && Math.abs(Number(receipt.value.total) - Number(props.transaction.amount)) > 0.005,
+);
+
+const form = useForm<{ file: File | null }>({ file: null });
+const fileInput = ref<HTMLInputElement | null>(null);
+const busy = ref(false);
+
+function pick() {
+    fileInput.value?.click();
+}
+
+function onFile(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0] ?? null;
+    if (!file) return;
+    form.file = file;
+    form.post(`/transactions/${props.transaction.id}/receipt`, {
+        preserveScroll: true,
+        forceFormData: true,
+        onFinish: () => {
+            form.reset();
+            if (fileInput.value) fileInput.value.value = '';
+        },
+    });
+}
+
+function reprocess() {
+    if (!receipt.value) return;
+    busy.value = true;
+    router.post(`/receipts/${receipt.value.id}/reprocess`, {}, { preserveScroll: true, onFinish: () => (busy.value = false) });
+}
+
+function remove() {
+    if (!receipt.value) return;
+    router.delete(`/receipts/${receipt.value.id}`, { preserveScroll: true });
+}
+
+function saveItem(item: ReceiptItem, patch: Partial<Pick<ReceiptItem, 'name' | 'category'>>) {
+    const name = (patch.name ?? item.name).trim();
+    const category = patch.category ?? item.category;
+    if (!name || (name === item.name && category === item.category)) return;
+    router.patch(`/receipt-items/${item.id}`, { name, category }, { preserveScroll: true });
+}
+
+function qty(i: ReceiptItem): string {
+    const q = Number(i.quantity);
+    return `${num(q, Number.isInteger(q) ? 0 : 3)} ${i.unit ?? 'ks'} × ${eur(Number(i.unit_price))}`;
+}
+
+const working = computed(() => form.processing || busy.value);
+</script>
+
+<template>
+    <Modal title="Bloček" @close="emit('close')">
+        <input ref="fileInput" type="file" accept="application/pdf,.pdf" style="display: none" @change="onFile" />
+
+        <!-- Transakcia, ku ktorej bloček patrí -->
+        <div style="padding: 14px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2; margin-bottom: 16px">
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px">
+                <div style="font-size: 14.5px; font-weight: 700; color: #20212e">{{ transaction.note || catName(transaction.category_id) }}</div>
+                <div style="font-size: 15px; font-weight: 800; white-space: nowrap">{{ eur(Number(transaction.amount)) }}</div>
+            </div>
+            <div style="font-size: 12px; color: #9a9cab; font-weight: 500; margin-top: 2px">
+                {{ catName(transaction.category_id) }} · {{ formatDate(transaction.date) }}
+            </div>
+        </div>
+
+        <div
+            v-if="form.errors.file"
+            style="
+                padding: 12px 14px;
+                border-radius: 12px;
+                background: #fdeeed;
+                color: #c0392b;
+                font-size: 13px;
+                font-weight: 600;
+                margin-bottom: 14px;
+            "
+        >
+            {{ form.errors.file }}
+        </div>
+
+        <div v-if="working" style="padding: 26px 14px; text-align: center; color: #61637a; font-weight: 700; font-size: 14px">
+            Čítam bloček… môže to trvať pár sekúnd.
+        </div>
+
+        <!-- Bez bločku -->
+        <template v-else-if="!receipt">
+            <div
+                style="
+                    padding: 12px 14px;
+                    background: #eef6ff;
+                    border-radius: 12px;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    color: #2a6ebd;
+                    line-height: 1.5;
+                    margin-bottom: 16px;
+                "
+            >
+                Nahraj PDF bločku (napr. export z appky eBločky) alebo faktúry. Vyčítajú sa z neho položky nákupu a uvidíš ich v prehľade Položky.
+            </div>
+            <button
+                type="button"
+                style="width: 100%; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px; margin-bottom: 10px"
+                :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}` }"
+                @click="pick"
+            >
+                Vybrať PDF
+            </button>
+        </template>
+
+        <!-- Čítanie zlyhalo -->
+        <template v-else-if="receipt.status === 'failed'">
+            <div
+                style="
+                    padding: 12px 14px;
+                    border-radius: 12px;
+                    background: #fdeeed;
+                    color: #c0392b;
+                    font-size: 13px;
+                    font-weight: 600;
+                    margin-bottom: 14px;
+                    line-height: 1.5;
+                "
+            >
+                {{ receipt.error || 'Bloček sa nepodarilo prečítať.' }}
+            </div>
+            <div style="display: flex; gap: 10px; margin-bottom: 10px">
+                <button
+                    type="button"
+                    style="flex: 1; color: #fff; font-weight: 800; font-size: 14px; padding: 14px 10px; border-radius: 14px"
+                    :style="{ background: primary }"
+                    @click="reprocess"
+                >
+                    Skúsiť znova
+                </button>
+                <button
+                    type="button"
+                    style="flex: 1; font-weight: 800; font-size: 14px; padding: 14px 10px; border-radius: 14px; background: #f1efe8; color: #61637a"
+                    @click="pick"
+                >
+                    Nahrať iný súbor
+                </button>
+            </div>
+        </template>
+
+        <!-- Prečítaný bloček -->
+        <template v-else>
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px">
+                <div style="font-size: 15px; font-weight: 800; color: #20212e">{{ receipt.merchant || 'Doklad' }}</div>
+                <div style="font-size: 15px; font-weight: 800; white-space: nowrap">
+                    {{ receipt.total != null ? eur(Number(receipt.total)) : '—' }}
+                </div>
+            </div>
+            <div style="font-size: 12px; color: #9a9cab; font-weight: 500; margin-bottom: 12px">
+                <template v-if="receipt.issued_at"
+                    >{{ formatDate(receipt.issued_at.slice(0, 10)) }} · {{ receipt.issued_at.slice(11, 16) }} ·
+                </template>
+                {{ items.length }} {{ items.length === 1 ? 'riadok' : items.length < 5 ? 'riadky' : 'riadkov' }}
+            </div>
+
+            <div
+                v-if="receipt.status === 'mismatch'"
+                style="
+                    padding: 11px 13px;
+                    border-radius: 12px;
+                    background: #fdf4e3;
+                    color: #a06a1e;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    margin-bottom: 12px;
+                    line-height: 1.5;
+                "
+            >
+                Súčet položiek ({{ eur(itemsSum) }}) nesedí so sumou dokladu. Položky skontroluj oproti PDF alebo skús bloček prečítať znova.
+            </div>
+            <div
+                v-else-if="amountDiffers"
+                style="
+                    padding: 11px 13px;
+                    border-radius: 12px;
+                    background: #fdf4e3;
+                    color: #a06a1e;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    margin-bottom: 12px;
+                    line-height: 1.5;
+                "
+            >
+                Na bločku je {{ eur(Number(receipt.total)) }}, transakcia má {{ eur(Number(transaction.amount)) }}.
+            </div>
+
+            <div
+                v-for="i in items"
+                :key="i.id"
+                style="padding: 10px 12px; border-radius: 12px; background: #faf9f5; border: 1.5px solid #eceae2; margin-bottom: 7px"
+                :style="{ opacity: i.kind === 'item' ? 1 : 0.75 }"
+            >
+                <div style="display: flex; align-items: center; gap: 10px">
+                    <input
+                        :value="i.name"
+                        type="text"
+                        maxlength="191"
+                        style="
+                            flex: 1;
+                            min-width: 0;
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            color: #20212e;
+                            background: transparent;
+                            border: none;
+                            outline: none;
+                            padding: 0;
+                        "
+                        :title="`Na bločku: ${i.raw_name}`"
+                        @change="saveItem(i, { name: ($event.target as HTMLInputElement).value })"
+                        @keydown.enter="($event.target as HTMLInputElement).blur()"
+                    />
+                    <div
+                        style="font-size: 14px; font-weight: 800; white-space: nowrap"
+                        :style="{ color: Number(i.total) < 0 ? '#2ba35a' : '#20212e' }"
+                    >
+                        {{ eurS(Number(i.total)) }}
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap">
+                    <span style="font-size: 11.5px; color: #9a9cab; font-weight: 600">{{ qty(i) }}</span>
+                    <span v-if="Number(i.discount) > 0" style="font-size: 11.5px; color: #2ba35a; font-weight: 700"
+                        >zľava {{ eur(Number(i.discount)) }}</span
+                    >
+                    <span
+                        v-if="i.kind === 'deposit'"
+                        style="font-size: 10.5px; font-weight: 800; color: #2a6ebd; background: #eef6ff; padding: 3px 7px; border-radius: 7px"
+                        >ZÁLOHA</span
+                    >
+                    <span
+                        v-else-if="i.kind === 'discount'"
+                        style="font-size: 10.5px; font-weight: 800; color: #2ba35a; background: #eefaf1; padding: 3px 7px; border-radius: 7px"
+                        >ZĽAVA</span
+                    >
+                    <select
+                        v-else
+                        :value="i.category"
+                        style="
+                            margin-left: auto;
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: #61637a;
+                            background: #f1efe8;
+                            border: none;
+                            border-radius: 8px;
+                            padding: 4px 8px;
+                            max-width: 170px;
+                        "
+                        @change="saveItem(i, { category: ($event.target as HTMLSelectElement).value })"
+                    >
+                        <option v-for="(label, key) in itemCategories" :key="key" :value="key">{{ label }}</option>
+                    </select>
+                </div>
+            </div>
+            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 500; margin: 10px 2px 16px; line-height: 1.5">
+                Názov a kategóriu môžeš opraviť — oprava platí pre všetky rovnaké položky, aj na ďalších bločkoch.
+            </div>
+
+            <div style="display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap">
+                <a
+                    :href="`/receipts/${receipt.id}/file`"
+                    target="_blank"
+                    rel="noopener"
+                    style="
+                        flex: 1;
+                        text-align: center;
+                        font-weight: 800;
+                        font-size: 13px;
+                        padding: 12px 8px;
+                        border-radius: 12px;
+                        background: #f1efe8;
+                        color: #61637a;
+                        white-space: nowrap;
+                    "
+                >
+                    Otvoriť PDF
+                </a>
+                <button
+                    type="button"
+                    style="
+                        flex: 1;
+                        font-weight: 800;
+                        font-size: 13px;
+                        padding: 12px 8px;
+                        border-radius: 12px;
+                        background: #f1efe8;
+                        color: #61637a;
+                        white-space: nowrap;
+                    "
+                    @click="reprocess"
+                >
+                    Prečítať znova
+                </button>
+                <button
+                    type="button"
+                    style="
+                        flex: 1;
+                        font-weight: 800;
+                        font-size: 13px;
+                        padding: 12px 8px;
+                        border-radius: 12px;
+                        background: #f1efe8;
+                        color: #61637a;
+                        white-space: nowrap;
+                    "
+                    @click="pick"
+                >
+                    Nahradiť
+                </button>
+                <button
+                    type="button"
+                    style="
+                        flex: 1;
+                        font-weight: 800;
+                        font-size: 13px;
+                        padding: 12px 8px;
+                        border-radius: 12px;
+                        background: #fdeeed;
+                        color: #c0392b;
+                        white-space: nowrap;
+                    "
+                    @click="remove"
+                >
+                    Odstrániť
+                </button>
+            </div>
+        </template>
+
+        <button
+            type="button"
+            style="width: 100%; font-weight: 800; font-size: 14px; padding: 15px 10px; border-radius: 14px; background: #f1efe8; color: #61637a"
+            @click="emit('close')"
+        >
+            Zavrieť
+        </button>
+    </Modal>
+</template>
