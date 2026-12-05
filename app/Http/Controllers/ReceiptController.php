@@ -13,6 +13,7 @@ use App\Services\Receipts\ReceiptImage;
 use App\Services\Receipts\ReceiptItemAnalytics;
 use App\Services\Receipts\ReceiptProcessor;
 use App\Support\Period;
+use Aws\Exception\AwsException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -78,9 +79,7 @@ class ReceiptController extends Controller
 
         // disk má vypnuté výnimky — nedostupné úložisko (napr. zlé S3 kľúče) sa prejaví len ako false
         if (! $path) {
-            report(new \RuntimeException('Bloček sa nepodarilo uložiť na disk '.config('receipts.disk')));
-
-            throw ValidationException::withMessages(['file' => 'Súbor sa nepodarilo uložiť, skús to znova.']);
+            throw ValidationException::withMessages(['file' => 'Súbor sa nepodarilo uložiť'.$this->storageFailure().'.']);
         }
         $name = Str::limit($file->getClientOriginalName(), 191, '');
 
@@ -219,6 +218,35 @@ class ReceiptController extends Controller
         $item->update(['returned_quantity' => $data['returned_quantity']]);
 
         return back()->with('success', (float) $data['returned_quantity'] > 0 ? 'Položka označená ako vrátená.' : 'Vrátenie položky zrušené.');
+    }
+
+    /**
+     * Prečo úložisko odmietlo zápis. Disk má výnimky vypnuté, takže sa zápis skúsi
+     * ešte raz na jeho kópii s výnimkami: celá chyba ide do logu, do hlášky len
+     * krátky kód (pri S3 napr. InvalidAccessKeyId, NoSuchBucket) — bez neho sa
+     * zlé nastavenie úložiska nedá rozoznať od výpadku.
+     */
+    protected function storageFailure(): string
+    {
+        $name = config('receipts.disk');
+
+        try {
+            $probe = Storage::build([...config("filesystems.disks.{$name}"), 'throw' => true]);
+            $probe->put('receipts/.probe', 'x');
+            $probe->delete('receipts/.probe');
+
+            return ', skús to znova';
+        } catch (\Throwable $e) {
+            report($e);
+
+            for ($cause = $e; $cause; $cause = $cause->getPrevious()) {
+                if ($cause instanceof AwsException) {
+                    return ' (úložisko: '.($cause->getAwsErrorCode() ?: 'HTTP '.$cause->getStatusCode() ?: class_basename($cause)).')';
+                }
+            }
+
+            return ' (úložisko: '.class_basename($e).')';
+        }
     }
 
     protected function duplicateMessage(DuplicateReceiptException $e): string
