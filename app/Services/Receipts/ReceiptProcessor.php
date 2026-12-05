@@ -35,15 +35,17 @@ class ReceiptProcessor
     public function process(Receipt $receipt, bool $reread = false): Receipt
     {
         try {
-            $pdf = Storage::disk(config('receipts.disk'))->get($receipt->file_path);
-            if ($pdf === null) {
+            $file = Storage::disk(config('receipts.disk'))->get($receipt->file_path);
+            if ($file === null) {
                 throw new ReceiptExtractionException('Súbor bločku sa nenašiel, nahraj ho znova.');
             }
 
-            $data = $this->extractor->extract($pdf, $this->categories->assignable($receipt->user_id));
+            $data = $this->extractor->extract($file, $receipt->mime(), $this->categories->assignable($receipt->user_id));
 
             if (! ($data['is_receipt'] ?? false) || empty($data['items'])) {
-                throw new ReceiptExtractionException('V súbore sa nenašli položky nákupu — je to bloček alebo faktúra?');
+                throw new ReceiptExtractionException($receipt->isImage()
+                    ? 'Z fotky sa nepodarilo prečítať položky. Odfoť doklad celý, ostro a pri dobrom svetle.'
+                    : 'V súbore sa nenašli položky nákupu — je to bloček alebo faktúra?');
             }
         } catch (ReceiptExtractionException $e) {
             return $this->fail($receipt, $e->getMessage());

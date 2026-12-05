@@ -7,15 +7,17 @@ use Anthropic\Core\Exceptions\APIConnectionException;
 use Anthropic\Core\Exceptions\APIStatusException;
 use Anthropic\Core\Exceptions\AuthenticationException;
 use Anthropic\Core\Exceptions\RateLimitException;
+use Anthropic\Messages\Base64ImageSource;
 use Anthropic\Messages\Base64PDFSource;
 use Anthropic\Messages\DocumentBlockParam;
+use Anthropic\Messages\ImageBlockParam;
 use App\Models\ReceiptItem;
 use Illuminate\Support\Facades\Log;
 
 class ClaudeReceiptExtractor implements ReceiptExtractor
 {
     protected const SYSTEM = <<<'TXT'
-    Dostaneš PDF pokladničného dokladu (bloček z eKasy) alebo faktúry z obchodu. Vytiahni z neho hlavičku a všetky položky nákupu. Výstup sa ukladá do osobnej finančnej aplikácie, ktorá z položiek počíta, čo človek kupuje najčastejšie a za koľko — preto záleží na presných sumách a na tom, aby ten istý výrobok dostal vždy ten istý názov.
+    Dostaneš pokladničný doklad (bloček z eKasy) alebo faktúru z obchodu — ako PDF alebo ako fotku z mobilu. Vytiahni z neho hlavičku a všetky položky nákupu. Výstup sa ukladá do osobnej finančnej aplikácie, ktorá z položiek počíta, čo človek kupuje najčastejšie a za koľko — preto záleží na presných sumách a na tom, aby ten istý výrobok dostal vždy ten istý názov.
 
     Hlavička:
     - merchant: obchodný názov predajcu, ako ho ľudia poznajú (napr. „Billa", nie „BILLA s.r.o.").
@@ -36,10 +38,12 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
 
     Zľavy: riadok so zľavou (záporná suma), ktorý patrí ku konkrétnym položkám, nevypisuj ako samostatnú položku — rozpočítaj ho medzi tie položky (do discount) a zníž im total. Zľava „2 x ZĽAVA MULTI −1,12" za dvoma rovnakými výrobkami znamená 0,56 na každý z nich. Samostatný riadok kind „discount" so záporným total použi len vtedy, keď sa zľava týka celého nákupu.
 
+    Fotka môže byť šikmá, pokrčená alebo s tieňom. Čítaj, čo je naozaj vidieť: ak je niektorý riadok alebo suma nečitateľná, neodhaduj ju — is_receipt nastav na false, aby si používateľ doklad odfotil znova. Na fotke môže byť aj okolie (stôl, ruka); to ignoruj.
+
     Súčet total všetkých položiek sa musí rovnať sume dokladu. Sumy uvádzaj v eurách na dve desatinné miesta, nič nedopočítavaj ani neodhaduj — čo na doklade nie je, to do výstupu nepatrí.
     TXT;
 
-    public function extract(string $pdf, array $categories): array
+    public function extract(string $file, string $mime, array $categories): array
     {
         $key = config('receipts.api_key');
         if (! $key) {
@@ -56,7 +60,9 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
                 messages: [[
                     'role' => 'user',
                     'content' => [
-                        DocumentBlockParam::with(source: Base64PDFSource::with(data: base64_encode($pdf))),
+                        $mime === 'application/pdf'
+                            ? DocumentBlockParam::with(source: Base64PDFSource::with(data: base64_encode($file)))
+                            : ImageBlockParam::with(source: Base64ImageSource::with(data: base64_encode($file), mediaType: $mime)),
                         ['type' => 'text', 'text' => 'Vytiahni z dokladu hlavičku a položky.'],
                     ],
                 ]],

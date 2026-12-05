@@ -29,6 +29,9 @@ class ReceiptTest extends TestCase
     /** Kategórie, ktoré processor naposledy ponúkol modelu. */
     public static array $offered = [];
 
+    /** Súbor, ktorý processor naposledy poslal na čítanie. */
+    public static array $sent = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -90,9 +93,10 @@ class ReceiptTest extends TestCase
         {
             public function __construct(protected array|ReceiptExtractionException $result) {}
 
-            public function extract(string $pdf, array $categories): array
+            public function extract(string $file, string $mime, array $categories): array
             {
                 ReceiptTest::$offered = $categories;
+                ReceiptTest::$sent = ['mime' => $mime, 'file' => $file];
 
                 if ($this->result instanceof ReceiptExtractionException) {
                     throw $this->result;
@@ -642,5 +646,65 @@ class ReceiptTest extends TestCase
         $this->actingAs($this->user)->patch("/receipt-items/{$item->id}", ['name' => $item->name, 'category' => 'ine']);
         $this->upload($txn);
         $this->assertSame('ine', $txn->receipt->fresh()->items[1]->category);
+    }
+
+    public function test_photo_is_accepted_shrunk_and_sent_as_jpeg(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $txn = $this->expense();
+
+        // fotka z mobilu: veľká, PNG
+        $photo = UploadedFile::fake()->image('faktura.png', 4000, 3000);
+        $this->actingAs($this->user)->post("/transactions/{$txn->id}/receipt", ['file' => $photo])->assertSessionHasNoErrors();
+
+        $receipt = $txn->receipt;
+        $this->assertSame(Receipt::STATUS_OK, $receipt->status);
+        $this->assertTrue($receipt->is_image);
+        $this->assertStringEndsWith('.jpg', $receipt->file_path);
+
+        $this->assertSame('image/jpeg', self::$sent['mime']);
+        [$width, $height, $type] = getimagesizefromstring(self::$sent['file']);
+        $this->assertSame([2400, 1800, IMAGETYPE_JPEG], [$width, $height, $type]);
+        $this->assertSame(self::$sent['file'], Storage::disk('local')->get($receipt->file_path));
+
+        $this->actingAs($this->user)->get("/receipts/{$receipt->id}/file")->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+
+        // opätovné čítanie posiela ten istý uložený JPEG
+        self::$sent = [];
+        $this->actingAs($this->user)->post("/receipts/{$receipt->id}/reprocess");
+        $this->assertSame('image/jpeg', self::$sent['mime']);
+    }
+
+    public function test_pdf_is_sent_as_pdf(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $txn = $this->expense();
+        $this->upload($txn);
+
+        $this->assertFalse($txn->receipt->is_image);
+        $this->assertSame('application/pdf', self::$sent['mime']);
+    }
+
+    public function test_unreadable_photo_gets_a_photo_specific_hint(): void
+    {
+        $this->fakeExtractor($this->billa(['is_receipt' => false, 'items' => []]));
+        $txn = $this->expense();
+
+        $this->actingAs($this->user)
+            ->post("/transactions/{$txn->id}/receipt", ['file' => UploadedFile::fake()->image('rozmazane.jpg', 800, 600)])
+            ->assertSessionHas('error', 'Z fotky sa nepodarilo prečítať položky. Odfoť doklad celý, ostro a pri dobrom svetle.');
+    }
+
+    public function test_broken_image_is_rejected_without_leftovers(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $txn = $this->expense();
+
+        $this->actingAs($this->user)
+            ->post("/transactions/{$txn->id}/receipt", ['file' => UploadedFile::fake()->createWithContent('fotka.jpg', "\xFF\xD8\xFF\xE0 toto nie je obrazok")])
+            ->assertSessionHasErrors('file');
+
+        $this->assertSame(0, Receipt::count());
+        $this->assertCount(0, Storage::disk('local')->allFiles());
     }
 }

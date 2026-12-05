@@ -26,6 +26,8 @@ interface Receipt {
     issued_at: string | null;
     total: number | string | null;
     original_name: string | null;
+    /** Doklad je fotka (uložená ako JPEG), nie PDF. */
+    is_image: boolean;
     items: ReceiptItem[];
 }
 interface Txn {
@@ -130,7 +132,7 @@ const working = computed(() => form.processing || busy.value);
 
 <template>
     <Modal title="Bloček" @close="emit('close')">
-        <input ref="fileInput" type="file" accept="application/pdf,.pdf" style="display: none" @change="onFile" />
+        <input ref="fileInput" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" style="display: none" @change="onFile" />
 
         <!-- Transakcia, ku ktorej bloček patrí -->
         <div style="padding: 14px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2; margin-bottom: 16px">
@@ -176,7 +178,8 @@ const working = computed(() => form.processing || busy.value);
                     margin-bottom: 16px;
                 "
             >
-                Nahraj PDF bločku (napr. export z appky eBločky) alebo faktúry. Vyčítajú sa z neho položky nákupu a uvidíš ich v prehľade Položky.
+                Nahraj bloček alebo faktúru ako PDF (napr. export z appky eBločky) alebo ako fotku. Vyčítajú sa z neho položky nákupu a uvidíš ich v
+                prehľade Položky.
             </div>
             <button
                 type="button"
@@ -184,7 +187,7 @@ const working = computed(() => form.processing || busy.value);
                 :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}` }"
                 @click="pick"
             >
-                Vybrať PDF
+                Vybrať PDF alebo fotku
             </button>
         </template>
 
@@ -251,7 +254,7 @@ const working = computed(() => form.processing || busy.value);
                     line-height: 1.5;
                 "
             >
-                Súčet položiek ({{ eur(itemsSum) }}) nesedí so sumou dokladu. Položky skontroluj oproti PDF alebo skús bloček prečítať znova.
+                Súčet položiek ({{ eur(itemsSum) }}) nesedí so sumou dokladu. Položky skontroluj oproti dokladu alebo ho skús prečítať znova.
             </div>
             <div
                 v-else-if="amountDiffers"
@@ -469,7 +472,7 @@ const working = computed(() => form.processing || busy.value);
                         white-space: nowrap;
                     "
                 >
-                    Otvoriť PDF
+                    {{ receipt.is_image ? 'Otvoriť fotku' : 'Otvoriť PDF' }}
                 </a>
                 <button
                     type="button"

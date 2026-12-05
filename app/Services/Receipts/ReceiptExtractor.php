@@ -3,7 +3,7 @@
 namespace App\Services\Receipts;
 
 /**
- * Z PDF bločku (alebo faktúry) vytiahne hlavičku a položky.
+ * Z bločku alebo faktúry (PDF alebo fotka) vytiahne hlavičku a položky.
  *
  * Za rozhraním je model od Anthropicu; testy si ho nahrádzajú vlastným,
  * aby nevolali API.
@@ -11,6 +11,8 @@ namespace App\Services\Receipts;
 interface ReceiptExtractor
 {
     /**
+     * @param  string  $file  obsah súboru
+     * @param  string  $mime  application/pdf alebo image/jpeg
      * @param  array<string, string>  $categories  kam sa dajú položky zaradiť (kľúč → názov);
      *                                             model môže namiesto nich vrátiť ItemCategories::NEW
      *                                             a v new_category navrhnúť vlastnú
@@ -29,5 +31,5 @@ interface ReceiptExtractor
      *
      * @throws ReceiptExtractionException keď sa doklad nepodarilo prečítať
      */
-    public function extract(string $pdf, array $categories): array;
+    public function extract(string $file, string $mime, array $categories): array;
 }

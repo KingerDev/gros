@@ -8,6 +8,8 @@ use App\Models\Transaction;
 use App\Services\AnalyticsService;
 use App\Services\Receipts\DuplicateReceiptException;
 use App\Services\Receipts\ItemCategories;
+use App\Services\Receipts\ReceiptExtractionException;
+use App\Services\Receipts\ReceiptImage;
 use App\Services\Receipts\ReceiptItemAnalytics;
 use App\Services\Receipts\ReceiptProcessor;
 use App\Support\Period;
@@ -37,8 +39,8 @@ class ReceiptController extends Controller
         ]);
     }
 
-    /** Nahrá PDF bločku k výdavku a hneď z neho vyčíta položky. Existujúci bloček nahradí. */
-    public function store(Request $request, Transaction $transaction, ReceiptProcessor $processor): RedirectResponse
+    /** Nahrá doklad (PDF alebo fotku) k výdavku a hneď z neho vyčíta položky. Existujúci nahradí. */
+    public function store(Request $request, Transaction $transaction, ReceiptProcessor $processor, ReceiptImage $images): RedirectResponse
     {
         abort_unless($transaction->user_id === $request->user()->id, 403);
 
@@ -47,10 +49,12 @@ class ReceiptController extends Controller
         }
 
         $request->validate([
-            'file' => ['required', 'file', 'mimes:pdf', 'max:5120'],
+            // fotky z mobilu bývajú veľké — pred uložením sa zmenšia (ReceiptImage)
+            'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:20480'],
         ], [
-            'file.mimes' => 'Nahraj bloček ako PDF.',
-            'file.max' => 'PDF môže mať najviac 5 MB.',
+            'file.mimes' => 'Nahraj doklad ako PDF alebo fotku (JPG, PNG, WebP).',
+            'file.max' => 'Súbor môže mať najviac 20 MB.',
+            'file.uploaded' => 'Súbor sa nepodarilo nahrať — je príliš veľký.',
         ]);
 
         // čítanie dokladu je jedno volanie modelu — trvá sekundy, nie milisekundy
@@ -58,7 +62,19 @@ class ReceiptController extends Controller
 
         $file = $request->file('file');
         $disk = Storage::disk(config('receipts.disk'));
-        $path = $file->storeAs('receipts/'.$transaction->user_id, Str::uuid().'.pdf', ['disk' => config('receipts.disk')]);
+        $folder = 'receipts/'.$transaction->user_id;
+
+        if ($file->getMimeType() === 'application/pdf') {
+            $path = $file->storeAs($folder, Str::uuid().'.pdf', ['disk' => config('receipts.disk')]);
+        } else {
+            try {
+                $jpeg = $images->toJpeg($file->getRealPath());
+            } catch (ReceiptExtractionException $e) {
+                throw ValidationException::withMessages(['file' => $e->getMessage()]);
+            }
+            $path = $folder.'/'.Str::uuid().'.jpg';
+            $disk->put($path, $jpeg);
+        }
         $name = Str::limit($file->getClientOriginalName(), 191, '');
 
         // Nahradenie: záznam ostáva, mení sa len súbor — starý sa zahodí až po úspechu
@@ -122,7 +138,7 @@ class ReceiptController extends Controller
         return back()->with(...$this->flash($receipt));
     }
 
-    /** Pôvodné PDF — len vlastníkovi. */
+    /** Nahratý doklad (PDF alebo fotka) — len vlastníkovi. */
     public function file(Request $request, Receipt $receipt): StreamedResponse
     {
         abort_unless($receipt->user_id === $request->user()->id, 403);
@@ -130,7 +146,11 @@ class ReceiptController extends Controller
         $disk = Storage::disk(config('receipts.disk'));
         abort_unless($disk->exists($receipt->file_path), 404);
 
-        return $disk->response($receipt->file_path, 'blocek-'.$receipt->id.'.pdf', ['Content-Type' => 'application/pdf']);
+        return $disk->response(
+            $receipt->file_path,
+            'blocek-'.$receipt->id.($receipt->isImage() ? '.jpg' : '.pdf'),
+            ['Content-Type' => $receipt->mime(), 'X-Content-Type-Options' => 'nosniff'],
+        );
     }
 
     public function destroy(Request $request, Receipt $receipt): RedirectResponse

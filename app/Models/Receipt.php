@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * Bloček (PDF) priložený k výdavku a položky, ktoré sa z neho vyčítali.
+ * Bloček alebo faktúra (PDF či fotka) priložená k výdavku a položky, ktoré sa z nej vyčítali.
  */
 class Receipt extends Model
 {
@@ -33,6 +33,8 @@ class Receipt extends Model
     // cesta k súboru je interná — von ide len cez ReceiptController@file
     protected $hidden = ['file_path'];
 
+    protected $appends = ['is_image'];
+
     protected static function booted(): void
     {
         // súbor nemá zmysel bez záznamu
@@ -40,6 +42,22 @@ class Receipt extends Model
             Storage::disk(config('receipts.disk'))->delete($receipt->file_path);
             app(ItemCategories::class)->prune($receipt->user_id);
         });
+    }
+
+    /** Fotky sa pri nahratí prevádzajú na JPEG, všetko ostatné je PDF. */
+    public function isImage(): bool
+    {
+        return str_ends_with($this->file_path, '.jpg');
+    }
+
+    public function getIsImageAttribute(): bool
+    {
+        return $this->isImage();
+    }
+
+    public function mime(): string
+    {
+        return $this->isImage() ? 'image/jpeg' : 'application/pdf';
     }
 
     public function user(): BelongsTo

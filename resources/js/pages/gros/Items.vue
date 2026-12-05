@@ -85,7 +85,8 @@ function sortStyle(v: string) {
                 <div style="padding: 26px 10px; text-align: center">
                     <div style="font-size: 15px; font-weight: 700; color: #20212e; margin-bottom: 6px">V tomto období nie je žiadny bloček</div>
                     <div style="font-size: 13.5px; color: #9a9cab; font-weight: 500; line-height: 1.6; max-width: 440px; margin: 0 auto 16px">
-                        Otvor výdavok v transakciách a prilož k nemu PDF bločku (napr. export z appky eBločky). Položky sa vyčítajú samy.
+                        Otvor výdavok v transakciách a prilož k nemu bloček alebo faktúru — PDF (napr. export z appky eBločky) alebo fotku. Položky sa
+                        vyčítajú samy.
                     </div>
                     <Link
                         href="/transactions"
