@@ -54,6 +54,7 @@ class CategoryController extends Controller
             'type' => ['required', Rule::in(['income', 'expense'])],
             'color' => ['required', 'string', 'max:9'],
             'icon' => ['nullable', 'string', 'max:16'],
+            'no_receipt' => ['sometimes', 'boolean'],
             'parent_id' => ['nullable', Rule::exists('categories', 'id')->where('user_id', $user->id)->whereNull('parent_id')],
         ]);
 
@@ -78,6 +79,7 @@ class CategoryController extends Controller
             'name' => ['required', 'string', 'max:80'],
             'color' => ['required', 'string', 'max:9'],
             'icon' => ['nullable', 'string', 'max:16'],
+            'no_receipt' => ['sometimes', 'boolean'],
         ]);
 
         $category->update($data);

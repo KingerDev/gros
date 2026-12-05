@@ -46,6 +46,26 @@ class ExpenseClassifier
     }
 
     /**
+     * Id kategórií, pri ktorých sa doklad nečaká — presuny do portfólia
+     * a kategórie, ktoré si tak používateľ označil (lízing, nájom…).
+     * Podkategórie dedia príznak zo skupiny.
+     *
+     * @return array<int, int>
+     */
+    public function receiptlessCategoryIds(User $user): array
+    {
+        $categories = $user->categories()->get(['id', 'parent_id', 'is_savings', 'no_receipt']);
+        $flagged = $categories->filter(fn ($c) => $c->is_savings || $c->no_receipt)->pluck('id');
+
+        return $categories
+            ->filter(fn ($c) => $flagged->contains($c->id) || ($c->parent_id && $flagged->contains($c->parent_id)))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+    }
+
+    /**
      * Odfiltruje z dotazu presuny — vklady do portfólia, prijaté pôžičky aj
      * splátky peňazí, ktoré si niekomu požičal. Používa sa všade, kde ide
      * o spotrebu a príjem — teda pri výdavkoch, miere úspor aj rezerve.

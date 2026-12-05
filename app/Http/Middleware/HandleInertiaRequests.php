@@ -102,7 +102,7 @@ class HandleInertiaRequests extends Middleware
         return $user->categories()
             ->orderBy('position')
             ->orderBy('name')
-            ->get(['id', 'parent_id', 'name', 'type', 'color', 'icon'])
+            ->get(['id', 'parent_id', 'name', 'type', 'color', 'icon', 'is_savings', 'no_receipt'])
             // appka v angličtine dostane aj slovensky založené kategórie po anglicky (a naopak)
             ->map(fn ($c) => ['name' => DefaultCategories::displayName($c->name, app()->getLocale())] + $c->toArray())
             ->toArray();

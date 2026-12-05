@@ -207,7 +207,7 @@ const detail = ref<string | null>(null);
                                 ></div>
                             </div>
                             <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 6px">
-                                {{ coverage.withReceipt }} z {{ coverage.transactions }} výdavkov má doklad
+                                {{ coverage.withReceipt }} z {{ coverage.transactions }} nákupov má doklad
                             </div>
                         </Card>
                     </div>

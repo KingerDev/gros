@@ -26,6 +26,10 @@ export interface Category {
     type: 'income' | 'expense';
     color: string;
     icon: string | null;
+    /** Sporenie — presun do portfólia, nie výdavok. */
+    is_savings?: boolean;
+    /** K transakciám tejto kategórie doklad nebýva. */
+    no_receipt?: boolean;
 }
 
 /** Udalosť (dovolenka, svadba…) — skupina výdavkov naprieč kategóriami. */

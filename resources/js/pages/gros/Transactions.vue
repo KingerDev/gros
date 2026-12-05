@@ -62,6 +62,7 @@ const props = defineProps<{
     period: { key: string; ref: string | null; from: string | null; to: string | null; label: string };
     dataRange: { min: string | null; max: string | null };
     savingsCategoryIds: number[];
+    receiptlessCategoryIds: number[];
     itemCategories: Record<string, string>;
     itemCategoryGroups: { label: string; options: { key: string; label: string }[] }[];
 }>();
@@ -194,6 +195,10 @@ const inSum = computed(() => counted.value.filter((t) => t.type === 'income').re
 /** Kategórie, ktoré sú v skutočnosti presun do portfólia (server ich berie z rovnakého miesta ako analýzy). */
 const savingsIds = computed(() => new Set(props.savingsCategoryIds));
 const isSavings = (t: Txn) => t.category_id !== null && savingsIds.value.has(t.category_id);
+
+/** Doklad sa nečaká (investície, lízing…) — ikona bločku sa ukáže, len keď doklad naozaj je. */
+const receiptlessIds = computed(() => new Set(props.receiptlessCategoryIds));
+const wantsReceipt = (t: Txn) => !!t.receipt || t.category_id === null || !receiptlessIds.value.has(t.category_id);
 
 const expenses = computed(() => counted.value.filter((t) => t.type === 'expense'));
 // Investície nie sú minuté peniaze — v súčte stoja vedľa výdavkov, nie v nich
@@ -822,7 +827,7 @@ function exportCsv() {
                             </svg>
                         </a>
                         <button
-                            v-if="t.type === 'expense' && !t.refund_for_id && !selecting"
+                            v-if="t.type === 'expense' && !t.refund_for_id && !selecting && wantsReceipt(t)"
                             type="button"
                             style="
                                 width: 32px;

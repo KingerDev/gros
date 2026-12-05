@@ -1140,4 +1140,38 @@ class ReceiptTest extends TestCase
             ->patch("/receipts/{$receipt->id}/returned", ['items' => [['id' => $cola->id, 'returned_quantity' => 0]]])
             ->assertForbidden();
     }
+
+    public function test_categories_without_receipts_stay_out_of_coverage(): void
+    {
+        $this->travelTo(CarbonImmutable::create(2026, 11, 20));
+
+        // skupina bez dokladov a jej podkategória, ktorá príznak dedí
+        $car = Category::create(['user_id' => $this->user->id, 'name' => 'Auto', 'type' => 'expense', 'color' => '#845ef7', 'icon' => 'car', 'position' => 3]);
+        $leasing = Category::create(['user_id' => $this->user->id, 'parent_id' => $car->id, 'name' => 'Lízing', 'type' => 'expense', 'color' => '#845ef7', 'icon' => 'car', 'position' => 1]);
+
+        $this->actingAs($this->user)
+            ->put("/categories/{$car->id}", ['name' => 'Auto', 'color' => '#845ef7', 'icon' => 'car', 'no_receipt' => true])
+            ->assertSessionHasNoErrors();
+        $this->assertTrue($car->fresh()->no_receipt);
+
+        $this->expense(['amount' => 20, 'date' => '2026-11-15']);
+        $this->expense(['amount' => 400, 'date' => '2026-11-01', 'category_id' => $leasing->id]);
+        $this->expense(['amount' => 30, 'date' => '2026-11-02', 'category_id' => null]);
+
+        // lízing sa neráta, výdavok bez kategórie áno
+        $coverage = $this->itemsPage()['coverage'];
+        $this->assertSame(2, $coverage['transactions']);
+        $this->assertSame(0, $coverage['withReceipt']);
+        $this->assertEqualsWithDelta(50.0, $coverage['amount'], 0.001);
+
+        // keď k takej platbe doklad výnimočne je, ráta sa
+        $this->receiptOn('2026-11-03', 'Servis', [$this->item('OLEJ', 'Olej', 'ine', 45.0)], ['category_id' => $leasing->id]);
+        $coverage = $this->itemsPage()['coverage'];
+        $this->assertSame(3, $coverage['transactions']);
+        $this->assertSame(1, $coverage['withReceipt']);
+
+        // zoznam transakcií dostane kategórie, pri ktorých bloček nepýta
+        $ids = $this->actingAs($this->user)->get('/transactions')->assertOk()->viewData('page')['props']['receiptlessCategoryIds'];
+        $this->assertEqualsCanonicalizing([$car->id, $leasing->id], $ids);
+    }
 }

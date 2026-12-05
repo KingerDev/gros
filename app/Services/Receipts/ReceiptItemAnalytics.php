@@ -316,11 +316,18 @@ class ReceiptItemAnalytics
      */
     protected function coverage(User $user, Period $period): array
     {
+        $withReceipt = fn ($q) => $q->where('status', '<>', 'failed');
+        $receiptless = $this->classifier->receiptlessCategoryIds($user);
+        // výdavky, pri ktorých sa doklad čaká; lízing či vklad do portfólia sa
+        // ráta, len keď k nemu doklad výnimočne je
         $expenses = fn () => $period->apply(
-            $user->transactions()->analyzed()->where('type', 'expense')->whereNotIn('category_id', $this->classifier->savingsCategoryIds($user)),
+            $user->transactions()->analyzed()->where('type', 'expense')->where(fn ($q) => $q
+                ->whereNull('category_id')
+                ->orWhereNotIn('category_id', $receiptless)
+                ->orWhereHas('receipt', $withReceipt)),
             'transactions.date',
         );
-        $covered = fn () => $expenses()->whereHas('receipt', fn ($q) => $q->where('status', '<>', 'failed'));
+        $covered = fn () => $expenses()->whereHas('receipt', $withReceipt);
 
         return [
             'transactions' => $expenses()->count(),

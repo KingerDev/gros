@@ -8,9 +8,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Category extends Model
 {
-    protected $fillable = ['user_id', 'parent_id', 'name', 'type', 'is_savings', 'color', 'icon', 'position'];
+    protected $fillable = ['user_id', 'parent_id', 'name', 'type', 'is_savings', 'no_receipt', 'color', 'icon', 'position'];
 
-    protected $casts = ['is_savings' => 'boolean'];
+    protected $casts = ['is_savings' => 'boolean', 'no_receipt' => 'boolean'];
 
     public function user(): BelongsTo
     {

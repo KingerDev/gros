@@ -12,23 +12,29 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { ref: gref, primary, primarySoft, hexToRgba } = useGros();
+const { ref: gref, primary, primarySoft, hexToRgba, categoryById } = useGros();
 
 const quickIcons = ['🛒', '🍔', '☕', '🏠', '⚡', '🚗', '⛽', '🛍️', '💻', '🎉', '🎮', '💊', '🏋️', '🔁', '📺', '💳', '🧾', '💰', '💵', '💼', '🎁', '✈️', '📦', '➕'];
 
-const form = useForm<{ name: string; type: string; color: string; icon: string | null; parent_id: number | null }>({
+const form = useForm<{ name: string; type: string; color: string; icon: string | null; parent_id: number | null; no_receipt: boolean }>({
     name: props.category?.name ?? '',
     type: props.category?.type ?? props.parent?.type ?? 'expense',
     color: props.category?.color ?? props.parent?.color ?? gref.value.palette[0],
     icon: props.category?.icon ?? null,
     parent_id: props.mode === 'child' ? (props.parent?.id ?? null) : null,
+    no_receipt: props.category?.no_receipt ?? false,
 });
+
+// Doklady sa týkajú len výdavkov; podkategória dedí nastavenie skupiny, sporenie je bez dokladov vždy
+const group = computed(() => props.parent ?? (props.category?.parent_id ? categoryById(props.category.parent_id) : null));
+const inheritedNoReceipt = computed(() => !!(props.category?.is_savings || group.value?.is_savings || group.value?.no_receipt));
+const showNoReceipt = computed(() => form.type === 'expense');
 
 const title = computed(() => (props.mode === 'group' ? 'Nová skupina' : props.mode === 'child' ? `Podkategória do „${props.parent?.name}"` : 'Upraviť kategóriu'));
 
 function submit() {
     if (props.mode === 'edit') {
-        form.transform((d) => ({ name: d.name, color: d.color, icon: d.icon })).put(`/categories/${props.category!.id}`, { preserveScroll: true, onSuccess: () => emit('close') });
+        form.transform((d) => ({ name: d.name, color: d.color, icon: d.icon, no_receipt: d.no_receipt })).put(`/categories/${props.category!.id}`, { preserveScroll: true, onSuccess: () => emit('close') });
     } else {
         form.post('/categories', { preserveScroll: true, onSuccess: () => emit('close') });
     }
@@ -70,6 +76,36 @@ function submit() {
         </div>
         <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 24px">
             <button v-for="e in quickIcons" :key="e" type="button" style="width: 34px; height: 34px; border-radius: 9px; background: #f5f4ef; font-size: 17px" :style="{ outline: form.icon === e ? '2px solid ' + form.color : 'none' }" @click="form.icon = e">{{ e }}</button>
+        </div>
+
+        <div v-if="showNoReceipt" style="margin-bottom: 24px">
+            <button
+                type="button"
+                style="display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 13px; background: #f5f4ef"
+                :style="{ opacity: inheritedNoReceipt ? 0.6 : 1, cursor: inheritedNoReceipt ? 'default' : 'pointer' }"
+                :disabled="inheritedNoReceipt"
+                @click="form.no_receipt = !form.no_receipt"
+            >
+                <span style="flex: 1">
+                    <span style="display: block; font-size: 14px; font-weight: 700">Bez dokladov</span>
+                    <span style="display: block; font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 2px">
+                        {{
+                            inheritedNoReceipt
+                                ? 'Nastavené už skupinou – bloček sa tu nečaká.'
+                                : 'Bloček sa tu nečaká (lízing, nájom, predplatné). Neráta sa do pokrytia dokladmi.'
+                        }}
+                    </span>
+                </span>
+                <span
+                    style="width: 42px; height: 24px; border-radius: 12px; position: relative; flex-shrink: 0; transition: background 0.15s"
+                    :style="{ background: form.no_receipt || inheritedNoReceipt ? primary : '#d6d4c9' }"
+                >
+                    <span
+                        style="position: absolute; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left 0.15s"
+                        :style="{ left: form.no_receipt || inheritedNoReceipt ? '21px' : '3px' }"
+                    ></span>
+                </span>
+            </button>
         </div>
 
         <button

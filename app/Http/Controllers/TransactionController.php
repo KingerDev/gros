@@ -49,6 +49,7 @@ class TransactionController extends Controller
             'accounts' => $user->accounts()->orderBy('name')->get(['id', 'name']),
             // presuny do portfólia sa v súčte výdavkov ukazujú zvlášť — nie sú minuté
             'savingsCategoryIds' => $classifier->savingsCategoryIds($user),
+            'receiptlessCategoryIds' => $classifier->receiptlessCategoryIds($user),
             // kategórie položiek z bločkov (vlastný zoznam, nie kategórie transakcií)
             'itemCategories' => $itemCategories->labels($user->id),
             'itemCategoryGroups' => $itemCategories->groups($user->id),
