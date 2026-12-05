@@ -26,6 +26,9 @@ class ReceiptTest extends TestCase
 
     protected Category $category;
 
+    /** Kategórie, ktoré processor naposledy ponúkol modelu. */
+    public static array $offered = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -60,11 +63,11 @@ class ReceiptTest extends TestCase
             'issued_at' => '2026-10-08 16:52:56',
             'total' => 6.31,
             'items' => [
-                $this->item('Tiger energy speed', 'Tiger Speed', 'nealko', 0.99, ['unit_price' => 1.55, 'discount' => 0.56]),
+                $this->item('Tiger energy speed', 'Tiger Speed', 'sladene_napoje', 0.99, ['unit_price' => 1.55, 'discount' => 0.56]),
                 $this->item('ZÁLOHA PLECH JZO', 'Záloha plechovka', 'ine', 0.15, ['kind' => 'deposit']),
-                $this->item('Tiger Aura Pink', 'Tiger Aura Pink', 'nealko', 0.99, ['unit_price' => 1.55, 'discount' => 0.56]),
+                $this->item('Tiger Aura Pink', 'Tiger Aura Pink', 'sladene_napoje', 0.99, ['unit_price' => 1.55, 'discount' => 0.56]),
                 $this->item('ZÁLOHA PLECH JZO', 'Záloha plechovka', 'ine', 0.15, ['kind' => 'deposit']),
-                $this->item('COCA-COLA ZERO 2L', 'Coca-Cola Zero', 'nealko', 1.89),
+                $this->item('COCA-COLA ZERO 2L', 'Coca-Cola Zero', 'sladene_napoje', 1.89),
                 $this->item('ZÁLOHA PET JZO', 'Záloha PET', 'ine', 0.15, ['kind' => 'deposit']),
                 $this->item('Doritos GoldenS90g', 'Doritos', 'slane', 1.99),
             ],
@@ -75,7 +78,7 @@ class ReceiptTest extends TestCase
     protected function item(string $raw, string $name, string $category, float $total, array $extra = []): array
     {
         return array_merge([
-            'raw_name' => $raw, 'name' => $name, 'category' => $category, 'kind' => 'item',
+            'raw_name' => $raw, 'name' => $name, 'category' => $category, 'new_category' => null, 'kind' => 'item',
             'quantity' => 1, 'unit' => 'ks', 'unit_price' => $total, 'discount' => 0, 'total' => $total,
         ], $extra);
     }
@@ -87,8 +90,10 @@ class ReceiptTest extends TestCase
         {
             public function __construct(protected array|ReceiptExtractionException $result) {}
 
-            public function extract(string $pdf): array
+            public function extract(string $pdf, array $categories): array
             {
+                ReceiptTest::$offered = $categories;
+
                 if ($this->result instanceof ReceiptExtractionException) {
                     throw $this->result;
                 }
@@ -283,7 +288,7 @@ class ReceiptTest extends TestCase
         $this->fakeExtractor($this->billa([
             'uid' => 'O-22222222222222222222222222222222',
             'total' => 1.89,
-            'items' => [$this->item('COCA-COLA ZERO 2L', 'Coca-Cola Zero', 'nealko', 1.89)],
+            'items' => [$this->item('COCA-COLA ZERO 2L', 'Coca-Cola Zero', 'sladene_napoje', 1.89)],
         ]));
         $second = $this->expense(['amount' => 1.89]);
         $this->upload($second);
@@ -293,7 +298,7 @@ class ReceiptTest extends TestCase
         $this->assertSame('sladkosti', $item->category);
 
         // oprava jednej zmení všetky rovnaké, ale nie cudzie
-        $this->actingAs($this->user)->patch("/receipt-items/{$item->id}", ['name' => 'Coca-Cola Zero', 'category' => 'nealko']);
+        $this->actingAs($this->user)->patch("/receipt-items/{$item->id}", ['name' => 'Coca-Cola Zero', 'category' => 'sladene_napoje']);
         $this->assertSame('Coca-Cola Zero', $cola->fresh()->name);
         $this->assertSame('Doritos', $first->receipt->items->firstWhere('raw_name', 'Doritos GoldenS90g')->fresh()->name);
     }
@@ -352,7 +357,7 @@ class ReceiptTest extends TestCase
         $this->fakeExtractor($this->billa([
             'uid' => 'O-33333333333333333333333333333333',
             'total' => 1.89,
-            'items' => [$this->item('COCA-COLA ZERO 2L', 'Coca-Cola Zero', 'nealko', 1.89)],
+            'items' => [$this->item('COCA-COLA ZERO 2L', 'Coca-Cola Zero', 'sladene_napoje', 1.89)],
         ]));
         $this->upload($this->expense(['amount' => 1.89, 'date' => '2026-10-05']));
 
@@ -360,7 +365,7 @@ class ReceiptTest extends TestCase
         $this->fakeExtractor($this->billa([
             'uid' => 'O-44444444444444444444444444444444',
             'total' => 50,
-            'items' => [$this->item('WHISKY', 'Whisky', 'alkohol', 50)],
+            'items' => [$this->item('WHISKY', 'Whisky', 'liehoviny', 50)],
         ]));
         $this->upload($this->expense(['amount' => 50, 'date' => '2026-11-11', 'excluded_from_analytics' => true]));
 
@@ -376,7 +381,7 @@ class ReceiptTest extends TestCase
         $this->assertNull($items->firstWhere('name', 'Whisky'));
         $this->assertNull($items->firstWhere('name', 'Záloha PET'));
 
-        $nealko = collect($props['categories'])->firstWhere('key', 'nealko');
+        $nealko = collect($props['categories'])->firstWhere('key', 'sladene_napoje');
         $this->assertEqualsWithDelta(3.87, $nealko['spent'], 0.001);
         $this->assertEqualsWithDelta(1.89, $nealko['previous'], 0.001);
 
@@ -395,7 +400,7 @@ class ReceiptTest extends TestCase
             'uid' => null,
             'total' => 13.37,
             'items' => [
-                $this->item('Forma na samrole', 'Forma na šamrole', 'domacnost', 11.38, ['quantity' => 2, 'unit_price' => 5.69]),
+                $this->item('Forma na samrole', 'Forma na šamrole', 'kuchynske_potreby', 11.38, ['quantity' => 2, 'unit_price' => 5.69]),
                 $this->item('Doritos GoldenS90g', 'Doritos', 'slane', 1.99),
             ],
         ]));
@@ -417,7 +422,7 @@ class ReceiptTest extends TestCase
         $this->assertEqualsWithDelta(5.69, $items->first()['spent'], 0.001);
         $this->assertEqualsWithDelta(1, $items->first()['quantity'], 0.001);
         $this->assertEqualsWithDelta(5.69, $props['totals']['spent'], 0.001);
-        $this->assertEqualsWithDelta(5.69, collect($props['categories'])->firstWhere('key', 'domacnost')['spent'], 0.001);
+        $this->assertEqualsWithDelta(5.69, collect($props['categories'])->firstWhere('key', 'kuchynske_potreby')['spent'], 0.001);
         $this->assertEqualsWithDelta(0, collect($props['categories'])->firstWhere('key', 'slane')['spent'] ?? 0, 0.001);
 
         // zrušenie vrátenia vráti položku do analýzy
@@ -469,10 +474,10 @@ class ReceiptTest extends TestCase
             'uid' => null,
             'total' => 18.40,
             'items' => [
-                $this->item('Dámske ponožky Daisy', 'Dámske ponožky Daisy', 'oblecenie', 15.90, ['unit' => 'pár', 'unit_price' => 12.93]),
+                $this->item('Dámske ponožky Daisy', 'Dámske ponožky Daisy', 'spodna_bielizen', 15.90, ['unit' => 'pár', 'unit_price' => 12.93]),
                 $this->item('Doprava Packeta Z-BOX', 'Doprava Packeta Z-BOX', 'doprava', 2.50, ['unit_price' => 2.03]),
                 // správny riadok so zľavou ostáva nedotknutý
-                $this->item('Tiger energy speed', 'Tiger Speed', 'nealko', 0.00, ['unit_price' => 1.55, 'discount' => 1.55]),
+                $this->item('Tiger energy speed', 'Tiger Speed', 'sladene_napoje', 0.00, ['unit_price' => 1.55, 'discount' => 1.55]),
             ],
         ]));
         $txn = $this->expense(['amount' => 18.40]);
@@ -484,5 +489,129 @@ class ReceiptTest extends TestCase
         $this->assertSame('2.50', $items[1]->unit_price);
         $this->assertSame('doprava', $items[1]->category);
         $this->assertSame('1.55', $items[2]->unit_price);
+    }
+
+    public function test_model_can_propose_a_new_category(): void
+    {
+        $this->fakeExtractor($this->billa([
+            'uid' => null,
+            'total' => 30,
+            'items' => [
+                $this->item('TETRA MIN 250ML', 'Tetra krmivo pre rybky', 'nova', 10, ['new_category' => '  akvaristika ']),
+                $this->item('FILTER AKV 50L', 'Akváriový filter', 'nova', 15, ['new_category' => 'Akvaristika']),
+                // návrh, ktorý už medzi zabudovanými je, novú kategóriu nezaloží
+                $this->item('KNIHA DUNA', 'Duna', 'nova', 5, ['new_category' => 'knihy']),
+            ],
+        ]));
+        $txn = $this->expense(['amount' => 30]);
+        $this->upload($txn)->assertSessionHasNoErrors();
+
+        $items = $txn->receipt->items;
+        $this->assertSame('x_akvaristika', $items[0]->category);
+        $this->assertSame('x_akvaristika', $items[1]->category);
+        $this->assertSame('knihy', $items[2]->category);
+        $this->assertDatabaseCount('receipt_item_categories', 1);
+        $this->assertDatabaseHas('receipt_item_categories', ['user_id' => $this->user->id, 'key' => 'x_akvaristika', 'name' => 'Akvaristika']);
+
+        // nová kategória je v ponuke rozhrania aj pre model pri ďalšom bločku
+        $props = $this->actingAs($this->user)->get('/transactions')->viewData('page')['props'];
+        $this->assertSame('Akvaristika', $props['itemCategories']['x_akvaristika']);
+        $this->assertSame('x_akvaristika', $props['itemCategoryGroups'][0]['options'][0]['key']);
+
+        $this->fakeExtractor($this->billa(['uid' => 'O-55555555555555555555555555555555']));
+        $this->upload($this->expense());
+        $this->assertArrayHasKey('x_akvaristika', self::$offered);
+        $this->assertArrayNotHasKey('nealko', self::$offered); // staré široké kategórie sa už neponúkajú
+
+        // cudzí používateľ ju nevidí
+        $other = User::factory()->create();
+        $this->assertArrayNotHasKey('x_akvaristika', $this->actingAs($other)->get('/transactions')->viewData('page')['props']['itemCategories']);
+    }
+
+    public function test_proposal_without_name_or_for_deposit_falls_back(): void
+    {
+        $this->fakeExtractor($this->billa([
+            'uid' => null,
+            'total' => 3,
+            'items' => [
+                $this->item('???', 'Neznáme', 'nova', 1, ['new_category' => null]),
+                $this->item('ZÁLOHA', 'Záloha', 'nova', 1, ['kind' => 'deposit', 'new_category' => 'Zálohy']),
+                $this->item('XYZ', 'Xyz', 'neexistuje', 1),
+            ],
+        ]));
+        $txn = $this->expense(['amount' => 3]);
+        $this->upload($txn);
+
+        $this->assertSame(['ine', 'ine', 'ine'], $txn->receipt->items->pluck('category')->all());
+        $this->assertDatabaseCount('receipt_item_categories', 0);
+    }
+
+    public function test_unused_proposed_category_disappears(): void
+    {
+        $this->fakeExtractor($this->billa([
+            'uid' => null,
+            'total' => 10,
+            'items' => [$this->item('TETRA MIN 250ML', 'Tetra krmivo pre rybky', 'nova', 10, ['new_category' => 'Akvaristika'])],
+        ]));
+        $txn = $this->expense(['amount' => 10]);
+        $this->upload($txn);
+        $this->assertDatabaseCount('receipt_item_categories', 1);
+
+        $item = $txn->receipt->items->first();
+        $this->actingAs($this->user)
+            ->patch("/receipt-items/{$item->id}", ['name' => $item->name, 'category' => 'krmivo'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseCount('receipt_item_categories', 0);
+    }
+
+    public function test_reread_refreshes_untouched_items_but_keeps_corrections(): void
+    {
+        // pôvodné čítanie so starými širokými kategóriami
+        $first = $this->expense();
+        $second = $this->expense(['amount' => 1.89]);
+        $this->fakeExtractor($this->billa());
+        $this->upload($first);
+        $this->fakeExtractor($this->billa([
+            'uid' => 'O-66666666666666666666666666666666',
+            'total' => 1.89,
+            'items' => [$this->item('COCA-COLA ZERO 2L', 'Coca-Cola Zero', 'sladene_napoje', 1.89)],
+        ]));
+        $this->upload($second);
+        ReceiptItem::query()->update(['category' => 'nealko']);
+
+        // Doritos opravil používateľ ručne
+        $doritos = $first->receipt->items->firstWhere('raw_name', 'Doritos GoldenS90g');
+        $this->actingAs($this->user)->patch("/receipt-items/{$doritos->id}", ['name' => 'Moje čipsy', 'category' => 'nealko']);
+
+        // nové čítanie vráti podrobnejšie kategórie
+        $this->fakeExtractor($this->billa());
+        $this->actingAs($this->user)->post("/receipts/{$first->receipt->id}/reprocess")->assertSessionHas('success');
+
+        $items = $first->receipt->fresh()->items;
+        $this->assertSame('sladene_napoje', $items->firstWhere('raw_name', 'COCA-COLA ZERO 2L')->category);
+        $this->assertSame('Moje čipsy', $items->firstWhere('raw_name', 'Doritos GoldenS90g')->name);
+        $this->assertSame('nealko', $items->firstWhere('raw_name', 'Doritos GoldenS90g')->category);
+        // rovnaká kola na druhom bločku sa zaradila spolu s ňou
+        $this->assertSame('sladene_napoje', $second->receipt->fresh()->items->first()->category);
+    }
+
+    public function test_old_broad_category_does_not_stick_to_new_receipts(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $this->upload($this->expense());
+        ReceiptItem::query()->update(['category' => 'nealko']);
+
+        $this->fakeExtractor($this->billa([
+            'uid' => 'O-77777777777777777777777777777777',
+            'total' => 1.89,
+            'items' => [$this->item('COCA-COLA ZERO 2L', 'Cola', 'sladene_napoje', 1.89)],
+        ]));
+        $txn = $this->expense(['amount' => 1.89]);
+        $this->upload($txn);
+
+        $item = $txn->receipt->items->first();
+        $this->assertSame('Coca-Cola Zero', $item->name); // názov sa drží
+        $this->assertSame('sladene_napoje', $item->category); // kategória je už podrobnejšia
     }
 }

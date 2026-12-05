@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Receipts\ItemCategories;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -37,6 +38,7 @@ class Receipt extends Model
         // súbor nemá zmysel bez záznamu
         static::deleted(function (Receipt $receipt) {
             Storage::disk(config('receipts.disk'))->delete($receipt->file_path);
+            app(ItemCategories::class)->prune($receipt->user_id);
         });
     }
 

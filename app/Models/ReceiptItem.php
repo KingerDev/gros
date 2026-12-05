@@ -27,11 +27,12 @@ class ReceiptItem extends Model
     public const KEPT_QUANTITY = '(receipt_items.quantity - receipt_items.returned_quantity)';
 
     protected $fillable = [
-        'receipt_id', 'position', 'raw_name', 'name', 'category', 'kind',
+        'receipt_id', 'position', 'raw_name', 'name', 'category', 'kind', 'edited',
         'quantity', 'returned_quantity', 'unit', 'unit_price', 'discount', 'total',
     ];
 
     protected $casts = [
+        'edited' => 'boolean',
         'quantity' => 'decimal:3',
         'returned_quantity' => 'decimal:3',
         'unit_price' => 'decimal:2',

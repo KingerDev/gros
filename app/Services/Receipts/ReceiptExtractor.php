@@ -11,6 +11,9 @@ namespace App\Services\Receipts;
 interface ReceiptExtractor
 {
     /**
+     * @param  array<string, string>  $categories  kam sa dajú položky zaradiť (kľúč → názov);
+     *                                             model môže namiesto nich vrátiť ItemCategories::NEW
+     *                                             a v new_category navrhnúť vlastnú
      * @return array{
      *   is_receipt: bool,
      *   merchant: ?string,
@@ -18,7 +21,7 @@ interface ReceiptExtractor
      *   issued_at: ?string,
      *   total: float|int,
      *   items: list<array{
-     *     raw_name: string, name: string, category: string, kind: string,
+     *     raw_name: string, name: string, category: string, new_category: ?string, kind: string,
      *     quantity: float|int, unit: ?string, unit_price: float|int,
      *     discount: float|int, total: float|int
      *   }>
@@ -26,5 +29,5 @@ interface ReceiptExtractor
      *
      * @throws ReceiptExtractionException keď sa doklad nepodarilo prečítať
      */
-    public function extract(string $pdf): array;
+    public function extract(string $pdf, array $categories): array;
 }

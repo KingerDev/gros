@@ -29,6 +29,7 @@ class AccountDeletion
 
             // bločky cez model — spolu so záznamom zmizne aj nahraté PDF
             Receipt::where('user_id', $id)->get()->each->delete();
+            DB::table('receipt_item_categories')->where('user_id', $id)->delete();
 
             // poradie: najprv to, čo odkazuje na účty, kategórie a udalosti
             DB::table('transactions')->where('user_id', $id)->update(['refund_for_id' => null]);

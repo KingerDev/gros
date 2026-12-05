@@ -7,6 +7,7 @@ use App\Models\Transaction;
 use App\Services\AnalyticsService;
 use App\Services\CategorySuggester;
 use App\Services\ExpenseClassifier;
+use App\Services\Receipts\ItemCategories;
 use App\Services\RefundService;
 use App\Support\Period;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +21,7 @@ use Inertia\Response;
 
 class TransactionController extends Controller
 {
-    public function index(Request $request, AnalyticsService $analytics, ExpenseClassifier $classifier): Response
+    public function index(Request $request, AnalyticsService $analytics, ExpenseClassifier $classifier, ItemCategories $itemCategories): Response
     {
         $user = $request->user();
         $period = Period::fromRequest($request);
@@ -42,8 +43,9 @@ class TransactionController extends Controller
             'accounts' => $user->accounts()->orderBy('name')->get(['id', 'name']),
             // presuny do portfólia sa v súčte výdavkov ukazujú zvlášť — nie sú minuté
             'savingsCategoryIds' => $classifier->savingsCategoryIds($user),
-            // kategórie položiek z bločkov (pevný zoznam, nie kategórie transakcií)
-            'itemCategories' => config('receipts.categories'),
+            // kategórie položiek z bločkov (vlastný zoznam, nie kategórie transakcií)
+            'itemCategories' => $itemCategories->labels($user->id),
+            'itemCategoryGroups' => $itemCategories->groups($user->id),
         ]);
     }
 

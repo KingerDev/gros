@@ -40,8 +40,10 @@ interface Txn {
 
 const props = defineProps<{
     transaction: Txn;
-    /** Kategórie položiek (kľúč → názov) — pevný zoznam zo servera. */
+    /** Názvy kategórií položiek (kľúč → názov), vrátane starých, do ktorých sa už nezaraďuje. */
     itemCategories: Record<string, string>;
+    /** Kategórie na výber, zoskupené; prvá skupina sú vlastné (navrhnuté AI), ak nejaké sú. */
+    itemCategoryGroups: { label: string; options: { key: string; label: string }[] }[];
 }>();
 const emit = defineEmits<{ close: [] }>();
 
@@ -73,6 +75,10 @@ function setReturned(item: ReceiptItem, quantity: number) {
     if (value === returnedOf(item)) return;
     router.patch(`/receipt-items/${item.id}/returned`, { returned_quantity: value }, { preserveScroll: true });
 }
+
+const selectable = computed(() => new Set(props.itemCategoryGroups.flatMap((g) => g.options.map((o) => o.key))));
+/** Kategóriu navrhol model, lebo sa nehodila žiadna zabudovaná. */
+const proposed = (i: ReceiptItem) => i.category.startsWith('x_');
 
 const form = useForm<{ file: File | null }>({ file: null });
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -345,24 +351,45 @@ const working = computed(() => form.processing || busy.value);
                         style="font-size: 10.5px; font-weight: 800; color: #2ba35a; background: #eefaf1; padding: 3px 7px; border-radius: 7px"
                         >ZĽAVA</span
                     >
-                    <select
-                        v-else
-                        :value="i.category"
-                        style="
-                            margin-left: auto;
-                            font-size: 12px;
-                            font-weight: 700;
-                            color: #61637a;
-                            background: #f1efe8;
-                            border: none;
-                            border-radius: 8px;
-                            padding: 4px 8px;
-                            max-width: 170px;
-                        "
-                        @change="saveItem(i, { category: ($event.target as HTMLSelectElement).value })"
-                    >
-                        <option v-for="(label, key) in itemCategories" :key="key" :value="key">{{ label }}</option>
-                    </select>
+                    <template v-else>
+                        <span
+                            v-if="proposed(i)"
+                            style="
+                                margin-left: auto;
+                                font-size: 10.5px;
+                                font-weight: 800;
+                                color: #7a4fd6;
+                                background: #f3eefe;
+                                padding: 3px 7px;
+                                border-radius: 7px;
+                            "
+                            title="Túto kategóriu navrhla AI, lebo sa nehodila žiadna zo zoznamu"
+                            >NOVÁ KATEGÓRIA</span
+                        >
+                        <select
+                            :value="i.category"
+                            style="
+                                font-size: 12px;
+                                font-weight: 700;
+                                color: #61637a;
+                                background: #f1efe8;
+                                border: none;
+                                border-radius: 8px;
+                                padding: 4px 8px;
+                                max-width: 170px;
+                            "
+                            :style="{ marginLeft: proposed(i) ? '0' : 'auto' }"
+                            @change="saveItem(i, { category: ($event.target as HTMLSelectElement).value })"
+                        >
+                            <!-- stará široká kategória: ostáva vybraná, ale znova sa do nej zaradiť nedá -->
+                            <option v-if="!selectable.has(i.category)" :value="i.category" disabled>
+                                {{ itemCategories[i.category] ?? i.category }}
+                            </option>
+                            <optgroup v-for="g in itemCategoryGroups" :key="g.label" :label="g.label">
+                                <option v-for="o in g.options" :key="o.key" :value="o.key">{{ o.label }}</option>
+                            </optgroup>
+                        </select>
+                    </template>
                 </div>
 
                 <!-- Vrátenie položky do obchodu -->

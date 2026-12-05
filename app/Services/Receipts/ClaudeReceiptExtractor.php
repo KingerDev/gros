@@ -27,7 +27,8 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
     Položky (v poradí ako na doklade):
     - raw_name: názov presne tak, ako je vytlačený, len s jednou medzerou medzi slovami.
     - name: krátky čitateľný názov výrobku — značka (ak je uvedená) a druh výrobku, bez gramáže, objemu, kódov a skratiek pokladne. Rovnaký výrobok z rôznych obchodov má dostať rovnaký názov. Príklady: „COCA-COLA ZERO 2L" → „Coca-Cola Zero", „RAJO MLIEKO POLOT. 1,5% 1L" → „Rajo mlieko polotučné", „ROZOK BIELY 40G" → „Rožok biely".
-    - category: jedna z ponúknutých kategórií; ak sa nehodí žiadna, „ine". Doručenie, poštovné, balné, dobierka a servisné poplatky patria do „doprava".
+    - category: kľúč najpresnejšej kategórie zo zoznamu nižšie. Doručenie, poštovné, balné, dobierka a servisné poplatky patria do „doprava".
+    - new_category: bežne null. Ak sa výrobok naozaj nehodí do žiadnej kategórie zo zoznamu, daj do category „nova" a sem napíš názov novej kategórie po slovensky — všeobecný druh tovaru alebo služby na jedno až tri slová (napr. „Akvaristika", „Včelárske potreby"), nie názov výrobku ani značky. Novú kategóriu navrhuj len vtedy, keď je zaradenie do existujúcej zjavne nesprávne; „ine" použi, keď sa druh tovaru z dokladu nedá určiť.
     - kind: „item" pre bežný tovar alebo službu; „deposit" pre zálohu za obal (ZÁLOHA PET, PLECH, fľaša); „discount" len pre zľavu, ktorú nevieš priradiť konkrétnym položkám.
     - quantity, unit, unit_price: množstvo, jednotka (ks, kg, l…) a cena za jednotku pred zľavou, vždy s DPH. Faktúry často uvádzajú jednotkovú cenu bez DPH — vtedy použi cenu s DPH z toho istého riadku, aby platilo quantity × unit_price − discount = total.
     - discount: zľava pripadajúca na položku ako kladné číslo, inak 0.
@@ -38,7 +39,7 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
     Súčet total všetkých položiek sa musí rovnať sume dokladu. Sumy uvádzaj v eurách na dve desatinné miesta, nič nedopočítavaj ani neodhaduj — čo na doklade nie je, to do výstupu nepatrí.
     TXT;
 
-    public function extract(string $pdf): array
+    public function extract(string $pdf, array $categories): array
     {
         $key = config('receipts.api_key');
         if (! $key) {
@@ -51,7 +52,7 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
             $message = $client->messages->create(
                 model: config('receipts.model'),
                 maxTokens: 16000,
-                system: self::SYSTEM,
+                system: self::SYSTEM."\n\n".$this->categoryList($categories),
                 messages: [[
                     'role' => 'user',
                     'content' => [
@@ -59,7 +60,7 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
                         ['type' => 'text', 'text' => 'Vytiahni z dokladu hlavičku a položky.'],
                     ],
                 ]],
-                outputConfig: ['format' => ['type' => 'json_schema', 'schema' => $this->schema()]],
+                outputConfig: ['format' => ['type' => 'json_schema', 'schema' => $this->schema($categories)]],
             );
         } catch (AuthenticationException $e) {
             Log::error('Bloček: neplatný kľúč k Anthropic API', ['error' => $e->getMessage()]);
@@ -94,15 +95,30 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
         throw new ReceiptExtractionException('Bloček sa nepodarilo prečítať.');
     }
 
-    /** @return array<string, mixed> */
-    protected function schema(): array
+    /** @param  array<string, string>  $categories */
+    protected function categoryList(array $categories): string
+    {
+        $lines = [];
+        foreach ($categories as $key => $label) {
+            $lines[] = "- {$key}: {$label}";
+        }
+
+        return "Kategórie (kľúč: čo do nej patrí):\n".implode("\n", $lines);
+    }
+
+    /**
+     * @param  array<string, string>  $categories
+     * @return array<string, mixed>
+     */
+    protected function schema(array $categories): array
     {
         $item = [
             'type' => 'object',
             'properties' => [
                 'raw_name' => ['type' => 'string'],
                 'name' => ['type' => 'string'],
-                'category' => ['type' => 'string', 'enum' => array_keys(config('receipts.categories'))],
+                'category' => ['type' => 'string', 'enum' => [...array_map('strval', array_keys($categories)), ItemCategories::NEW]],
+                'new_category' => ['type' => ['string', 'null']],
                 'kind' => ['type' => 'string', 'enum' => ReceiptItem::KINDS],
                 'quantity' => ['type' => 'number'],
                 'unit' => ['type' => ['string', 'null']],
@@ -110,7 +126,7 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
                 'discount' => ['type' => 'number'],
                 'total' => ['type' => 'number'],
             ],
-            'required' => ['raw_name', 'name', 'category', 'kind', 'quantity', 'unit', 'unit_price', 'discount', 'total'],
+            'required' => ['raw_name', 'name', 'category', 'new_category', 'kind', 'quantity', 'unit', 'unit_price', 'discount', 'total'],
             'additionalProperties' => false,
         ];
 

@@ -13,21 +13,26 @@ use Throwable;
 /**
  * Prečíta nahratý bloček a uloží jeho položky.
  *
- * Názov a kategóriu položky, ktorú už používateľ má (rovnaký text na bločku),
- * berie z poslednej uloženej — tak sa pamätajú ručné opravy a ten istý výrobok
- * sa volá stále rovnako bez ohľadu na to, čo model vráti nabudúce.
+ * Ten istý výrobok (rovnaký text na bločku) sa má volať a zaraďovať stále
+ * rovnako bez ohľadu na to, čo model vráti nabudúce:
+ *  - ručná oprava (edited) platí vždy,
+ *  - inak nový bloček preberá názov a kategóriu z poslednej uloženej položky,
+ *  - „Prečítať znova" naopak verí čerstvému výstupu modelu a prenesie ho aj
+ *    na ostatné neopravené položky s rovnakým textom (napr. po pridaní kategórií).
  */
 class ReceiptProcessor
 {
     /** O toľko sa smie súčet položiek líšiť od sumy dokladu (zaokrúhľovanie). */
     protected const TOLERANCE = 0.011;
 
-    public function __construct(protected ReceiptExtractor $extractor) {}
+    public function __construct(protected ReceiptExtractor $extractor, protected ItemCategories $categories) {}
 
     /**
+     * @param  bool  $reread  opätovné čítanie toho istého súboru (nie nový ani nahradený doklad)
+     *
      * @throws DuplicateReceiptException keď je ten istý doklad už pri inej transakcii
      */
-    public function process(Receipt $receipt, bool $keepReturned = true): Receipt
+    public function process(Receipt $receipt, bool $reread = false): Receipt
     {
         try {
             $pdf = Storage::disk(config('receipts.disk'))->get($receipt->file_path);
@@ -35,7 +40,7 @@ class ReceiptProcessor
                 throw new ReceiptExtractionException('Súbor bločku sa nenašiel, nahraj ho znova.');
             }
 
-            $data = $this->extractor->extract($pdf);
+            $data = $this->extractor->extract($pdf, $this->categories->assignable($receipt->user_id));
 
             if (! ($data['is_receipt'] ?? false) || empty($data['items'])) {
                 throw new ReceiptExtractionException('V súbore sa nenašli položky nákupu — je to bloček alebo faktúra?');
@@ -53,18 +58,22 @@ class ReceiptProcessor
             }
         }
 
-        $items = $this->normalize($data['items']);
-        $items = $this->applyRemembered($receipt->user_id, $items);
-        if ($keepReturned) {
+        $items = $this->normalize($receipt->user_id, $data['items']);
+        $items = $this->applyRemembered($receipt, $items, $reread);
+        if ($reread) {
             $items = $this->keepReturned($receipt, $items);
         }
 
         $total = round((float) $data['total'], 2);
         $sum = round(array_sum(array_column($items, 'total')), 2);
 
-        DB::transaction(function () use ($receipt, $data, $uid, $items, $total, $sum) {
+        DB::transaction(function () use ($receipt, $data, $uid, $items, $total, $sum, $reread) {
             $receipt->items()->delete();
             $receipt->items()->createMany($items);
+
+            if ($reread) {
+                $this->spreadFresh($receipt, $items);
+            }
 
             $receipt->update([
                 'uid' => $uid,
@@ -75,6 +84,8 @@ class ReceiptProcessor
                 'error' => null,
             ]);
         });
+
+        $this->categories->prune($receipt->user_id);
 
         return $receipt->load('items');
     }
@@ -93,9 +104,8 @@ class ReceiptProcessor
      * @param  list<array<string, mixed>>  $items
      * @return list<array<string, mixed>>
      */
-    protected function normalize(array $items): array
+    protected function normalize(int $userId, array $items): array
     {
-        $categories = config('receipts.categories');
         $rows = [];
 
         foreach (array_values($items) as $i => $item) {
@@ -120,7 +130,10 @@ class ReceiptProcessor
                 'position' => $i,
                 'raw_name' => $raw !== '' ? $raw : $name,
                 'name' => $name !== '' ? $name : $raw,
-                'category' => isset($categories[$item['category'] ?? '']) ? $item['category'] : 'ine',
+                // zľavy a zálohy kategóriu v rozhraní nemajú — nech kvôli nim nevznikajú nové
+                'category' => ($item['kind'] ?? '') === ReceiptItem::KIND_ITEM || ! in_array($item['kind'] ?? '', ReceiptItem::KINDS, true)
+                    ? $this->categories->resolve($userId, $item['category'] ?? null, $item['new_category'] ?? null)
+                    : ItemCategories::FALLBACK,
                 'kind' => in_array($item['kind'] ?? '', ReceiptItem::KINDS, true) ? $item['kind'] : ReceiptItem::KIND_ITEM,
                 'quantity' => $quantity,
                 'unit' => filled($item['unit'] ?? null) ? Str::limit(trim($item['unit']), 16, '') : null,
@@ -137,25 +150,60 @@ class ReceiptProcessor
      * @param  list<array<string, mixed>>  $items
      * @return list<array<string, mixed>>
      */
-    protected function applyRemembered(int $userId, array $items): array
+    protected function applyRemembered(Receipt $receipt, array $items, bool $reread): array
     {
+        $assignable = $this->categories->assignable($receipt->user_id);
+
         $known = ReceiptItem::query()
             ->join('receipts', 'receipts.id', '=', 'receipt_items.receipt_id')
-            ->where('receipts.user_id', $userId)
+            ->where('receipts.user_id', $receipt->user_id)
             ->whereIn('receipt_items.raw_name', array_unique(array_column($items, 'raw_name')))
+            // opravené idú na koniec, v rámci nich neskoršie — keyBy nechá posledný záznam
+            ->orderBy('receipt_items.edited')
             ->orderBy('receipt_items.id')
-            ->get(['receipt_items.raw_name', 'receipt_items.name', 'receipt_items.category'])
-            // neskorší záznam prepíše skorší — ostane posledný známy názov
+            ->get(['receipt_items.raw_name', 'receipt_items.name', 'receipt_items.category', 'receipt_items.edited'])
             ->keyBy('raw_name');
 
         foreach ($items as &$item) {
-            if ($hit = $known->get($item['raw_name'])) {
+            $item['edited'] = false;
+
+            $hit = $known->get($item['raw_name']);
+            if (! $hit) {
+                continue;
+            }
+
+            if ($hit->edited) {
                 $item['name'] = $hit->name;
                 $item['category'] = $hit->category;
+                $item['edited'] = true;
+            } elseif (! $reread) {
+                $item['name'] = $hit->name;
+                // stará široká kategória nemá prebiť podrobnejšiu, ktorú teraz vybral model
+                if (isset($assignable[$hit->category])) {
+                    $item['category'] = $hit->category;
+                }
             }
         }
 
         return $items;
+    }
+
+    /**
+     * Po opätovnom čítaní: čerstvý názov a kategória sa prenesú na ostatné
+     * neopravené položky s rovnakým textom, nech sa výrobok nevolá dvojako.
+     *
+     * @param  list<array<string, mixed>>  $items
+     */
+    protected function spreadFresh(Receipt $receipt, array $items): void
+    {
+        foreach (collect($items)->where('edited', false)->keyBy('raw_name') as $rawName => $item) {
+            ReceiptItem::query()
+                ->where('raw_name', $rawName)
+                ->where('edited', false)
+                ->where('receipt_id', '<>', $receipt->id)
+                ->whereIn('receipt_id', Receipt::where('user_id', $receipt->user_id)->select('id'))
+                ->update(['name' => $item['name'], 'category' => $item['category']]);
+        }
     }
 
     /**

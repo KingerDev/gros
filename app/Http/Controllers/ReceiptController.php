@@ -7,6 +7,7 @@ use App\Models\ReceiptItem;
 use App\Models\Transaction;
 use App\Services\AnalyticsService;
 use App\Services\Receipts\DuplicateReceiptException;
+use App\Services\Receipts\ItemCategories;
 use App\Services\Receipts\ReceiptItemAnalytics;
 use App\Services\Receipts\ReceiptProcessor;
 use App\Support\Period;
@@ -23,7 +24,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ReceiptController extends Controller
 {
     /** Položky z bločkov: čo kupujem najviac a ako sa to mení. */
-    public function index(Request $request, ReceiptItemAnalytics $items, AnalyticsService $analytics): Response
+    public function index(Request $request, ReceiptItemAnalytics $items, AnalyticsService $analytics, ItemCategories $categories): Response
     {
         $user = $request->user();
         $period = Period::fromRequest($request);
@@ -31,7 +32,7 @@ class ReceiptController extends Controller
         return Inertia::render('gros/Items', [
             'period' => $period->toArray(),
             'dataRange' => $analytics->dataRange($user),
-            'itemCategories' => config('receipts.categories'),
+            'itemCategories' => $categories->labels($user->id),
             ...$items->report($user, $period),
         ]);
     }
@@ -79,7 +80,7 @@ class ReceiptController extends Controller
 
         try {
             // iný súbor = iný doklad, staré označenia vrátených kusov k nemu nepatria
-            $processor->process($receipt, keepReturned: false);
+            $processor->process($receipt);
         } catch (DuplicateReceiptException $e) {
             // nový súbor patrí inej transakcii — vráť všetko do pôvodného stavu
             if ($oldPath) {
@@ -113,7 +114,7 @@ class ReceiptController extends Controller
         set_time_limit(120);
 
         try {
-            $processor->process($receipt);
+            $processor->process($receipt, reread: true);
         } catch (DuplicateReceiptException $e) {
             throw ValidationException::withMessages(['file' => $this->duplicateMessage($e)]);
         }
@@ -145,19 +146,21 @@ class ReceiptController extends Controller
      * Oprava názvu alebo kategórie položky. Platí pre všetky položky s rovnakým
      * textom na bločku — minulé aj budúce (ReceiptProcessor si ju pamätá).
      */
-    public function updateItem(Request $request, ReceiptItem $item): RedirectResponse
+    public function updateItem(Request $request, ReceiptItem $item, ItemCategories $categories): RedirectResponse
     {
         abort_unless($item->receipt->user_id === $request->user()->id, 403);
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:191'],
-            'category' => ['required', Rule::in(array_keys(config('receipts.categories')))],
+            'category' => ['required', Rule::in(array_map('strval', array_keys($categories->labels($request->user()->id))))],
         ]);
 
         ReceiptItem::query()
             ->where('raw_name', $item->raw_name)
             ->whereIn('receipt_id', $request->user()->receipts()->select('id'))
-            ->update(['name' => Str::squish($data['name']), 'category' => $data['category']]);
+            ->update(['name' => Str::squish($data['name']), 'category' => $data['category'], 'edited' => true]);
+
+        $categories->prune($request->user()->id);
 
         return back()->with('success', 'Položka upravená.');
     }

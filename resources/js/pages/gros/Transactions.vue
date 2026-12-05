@@ -53,6 +53,7 @@ const props = defineProps<{
     dataRange: { min: string | null; max: string | null };
     savingsCategoryIds: number[];
     itemCategories: Record<string, string>;
+    itemCategoryGroups: { label: string; options: { key: string; label: string }[] }[];
 }>();
 
 const { eur, primary, categoryById, catName, catColor, catGlyph, hexToRgba, formatDate, events, eventById } = useGros();
@@ -893,7 +894,13 @@ function exportCsv() {
 
         <TransactionModal v-if="showModal" :accounts="accounts" :transaction="editTxn" @close="showModal = false" />
         <ExclusionModal v-if="excludeTxn" :transaction-id="excludeTxn.id" :reason="excludeTxn.exclusion_reason" @close="excludeTxn = null" />
-        <ReceiptModal v-if="receiptTxn" :transaction="receiptTxn" :item-categories="itemCategories" @close="receiptTxnId = null" />
+        <ReceiptModal
+            v-if="receiptTxn"
+            :transaction="receiptTxn"
+            :item-categories="itemCategories"
+            :item-category-groups="itemCategoryGroups"
+            @close="receiptTxnId = null"
+        />
         <RefundModal v-if="refundTxn" :transaction="refundTxn" :accounts="accounts" :candidates="transactions" @close="refundTxnId = null" />
     </GrosLayout>
 </template>
