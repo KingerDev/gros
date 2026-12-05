@@ -707,4 +707,21 @@ class ReceiptTest extends TestCase
         $this->assertSame(0, Receipt::count());
         $this->assertCount(0, Storage::disk('local')->allFiles());
     }
+
+    public function test_reread_without_stored_file_keeps_receipt_intact(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $txn = $this->expense();
+        $this->upload($txn);
+        $receipt = $txn->receipt;
+
+        // súbor zmizol z úložiska (deploy bez trvalého volume)
+        Storage::disk('local')->delete($receipt->file_path);
+
+        $this->actingAs($this->user)->post("/receipts/{$receipt->id}/reprocess")->assertSessionHas('error');
+
+        $this->assertSame(Receipt::STATUS_OK, $receipt->fresh()->status);
+        $this->assertCount(7, $receipt->fresh()->items);
+        $this->actingAs($this->user)->get("/receipts/{$receipt->id}/file")->assertNotFound();
+    }
 }

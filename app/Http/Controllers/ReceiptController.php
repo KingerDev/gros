@@ -73,7 +73,14 @@ class ReceiptController extends Controller
                 throw ValidationException::withMessages(['file' => $e->getMessage()]);
             }
             $path = $folder.'/'.Str::uuid().'.jpg';
-            $disk->put($path, $jpeg);
+            $path = $disk->put($path, $jpeg) ? $path : false;
+        }
+
+        // disk má vypnuté výnimky — nedostupné úložisko (napr. zlé S3 kľúče) sa prejaví len ako false
+        if (! $path) {
+            report(new \RuntimeException('Bloček sa nepodarilo uložiť na disk '.config('receipts.disk')));
+
+            throw ValidationException::withMessages(['file' => 'Súbor sa nepodarilo uložiť, skús to znova.']);
         }
         $name = Str::limit($file->getClientOriginalName(), 191, '');
 
@@ -126,6 +133,12 @@ class ReceiptController extends Controller
     public function reprocess(Request $request, Receipt $receipt, ReceiptProcessor $processor): RedirectResponse
     {
         abort_unless($receipt->user_id === $request->user()->id, 403);
+
+        // Súbor zmizol (napr. úložisko bez trvalého volume po deployi): už prečítané
+        // položky tým netrpia, takže bloček ostáva, ako je — len sa nedá čítať znova.
+        if (! Storage::disk(config('receipts.disk'))->exists($receipt->file_path)) {
+            return back()->with('error', 'Súbor dokladu už na serveri nie je — položky ostali, ale na opätovné čítanie ho nahraj znova.');
+        }
 
         set_time_limit(120);
 

@@ -23,7 +23,7 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
     - merchant: obchodný názov predajcu, ako ho ľudia poznajú (napr. „Billa", nie „BILLA s.r.o.").
     - uid: jedinečný identifikátor dokladu z eKasy (začína „O-" alebo „V-"), ak na doklade je; inak null.
     - issued_at: dátum a čas vystavenia vo formáte „YYYY-MM-DD HH:MM:SS"; ak chýba čas, daj 00:00:00; ak chýba aj dátum, null.
-    - total: konečná suma na úhradu vrátane DPH.
+    - total: suma, ktorú zákazník za nákup reálne zaplatil, vrátane DPH. Ak doklad ukazuje, že časť ceny pokryl promo kód, zľavový kupón, kredit alebo vernostné body (napr. riadok „Platené KÓD123: −1,20" pod celkovou sumou a pod ním „Uhradené kartou: 2,90"), total je to, čo ostalo na zaplatenie (2,90), nie pôvodná cena.
     - is_receipt: false, ak dokument nie je doklad o nákupe (vtedy nechaj items prázdne).
 
     Položky (v poradí ako na doklade):
@@ -35,6 +35,8 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
     - quantity, unit, unit_price: množstvo, jednotka (ks, kg, l…) a cena za jednotku pred zľavou, vždy s DPH. Faktúry často uvádzajú jednotkovú cenu bez DPH — vtedy použi cenu s DPH z toho istého riadku, aby platilo quantity × unit_price − discount = total.
     - discount: zľava pripadajúca na položku ako kladné číslo, inak 0.
     - total: čo položka reálne stála s DPH, teda po odrátaní zľavy.
+
+    Promo kód, kupón, kredit alebo body uplatnené na celý nákup sú zľava: pri jednej položke ju daj celú do jej discount, pri viacerých ju rozpočítaj pomerne podľa ceny. Darčeková poukážka a stravné lístky zľava nie sú — to je len iný spôsob platby, total ostáva celá cena.
 
     Zľavy: riadok so zľavou (záporná suma), ktorý patrí ku konkrétnym položkám, nevypisuj ako samostatnú položku — rozpočítaj ho medzi tie položky (do discount) a zníž im total. Zľava „2 x ZĽAVA MULTI −1,12" za dvoma rovnakými výrobkami znamená 0,56 na každý z nich. Samostatný riadok kind „discount" so záporným total použi len vtedy, keď sa zľava týka celého nákupu.
 
