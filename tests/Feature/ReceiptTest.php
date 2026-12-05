@@ -614,4 +614,33 @@ class ReceiptTest extends TestCase
         $this->assertSame('Coca-Cola Zero', $item->name); // názov sa drží
         $this->assertSame('sladene_napoje', $item->category); // kategória je už podrobnejšia
     }
+
+    public function test_fallback_category_does_not_stick_to_later_reads(): void
+    {
+        // doklad prečítaný v čase, keď doprava ešte nemala kategóriu
+        $hevi = fn (string $shipping) => $this->billa([
+            'merchant' => 'Hevisleep',
+            'uid' => null,
+            'total' => 51.57,
+            'items' => [
+                $this->item('Hevi Hoodie', 'Hevi Hoodie', 'oblecenie_damske', 51.57),
+                $this->item('Packeta doručenie do odberného miesta', 'Packeta doručenie do odberného miesta', $shipping, 0),
+            ],
+        ]);
+        $txn = $this->expense(['amount' => 51.57]);
+        $this->fakeExtractor($hevi('ine'));
+        $this->upload($txn);
+        $this->assertSame('ine', $txn->receipt->items[1]->category);
+
+        // ten istý doklad nahratý znova — model už dopravu zaradí správne
+        $this->fakeExtractor($hevi('doprava'));
+        $this->upload($txn);
+        $this->assertSame('doprava', $txn->receipt->fresh()->items[1]->category);
+
+        // ručne zvolené „Iné" je rozhodnutie a platí ďalej
+        $item = $txn->receipt->fresh()->items[1];
+        $this->actingAs($this->user)->patch("/receipt-items/{$item->id}", ['name' => $item->name, 'category' => 'ine']);
+        $this->upload($txn);
+        $this->assertSame('ine', $txn->receipt->fresh()->items[1]->category);
+    }
 }

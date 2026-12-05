@@ -178,8 +178,9 @@ class ReceiptProcessor
                 $item['edited'] = true;
             } elseif (! $reread) {
                 $item['name'] = $hit->name;
-                // stará široká kategória nemá prebiť podrobnejšiu, ktorú teraz vybral model
-                if (isset($assignable[$hit->category])) {
+                // Stará široká kategória ani „Iné" nemajú prebiť podrobnejšiu, ktorú teraz
+                // vybral model — „Iné" bez ručnej opravy znamená len „vtedy sa nič nehodilo".
+                if (isset($assignable[$hit->category]) && $hit->category !== ItemCategories::FALLBACK) {
                     $item['category'] = $hit->category;
                 }
             }
