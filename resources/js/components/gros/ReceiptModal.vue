@@ -11,6 +11,8 @@ interface ReceiptItem {
     category: string;
     kind: 'item' | 'deposit' | 'discount';
     quantity: number | string;
+    /** Koľko kusov sa vrátilo do obchodu (značí sa ručne). */
+    returned_quantity: number | string;
     unit: string | null;
     unit_price: number | string;
     discount: number | string;
@@ -32,6 +34,7 @@ interface Txn {
     amount: number | string;
     date: string;
     note: string | null;
+    refunded_amount?: number | string;
     receipt?: Receipt | null;
 }
 
@@ -52,6 +55,24 @@ const itemsSum = computed(() => items.value.reduce((s, i) => s + Number(i.total)
 const amountDiffers = computed(
     () => receipt.value?.total != null && Math.abs(Number(receipt.value.total) - Number(props.transaction.amount)) > 0.005,
 );
+
+// ── Vrátené položky ─────────────────────────────────────────────────────
+const returnedOf = (i: ReceiptItem) => Number(i.returned_quantity ?? 0);
+const fullyReturned = (i: ReceiptItem) => returnedOf(i) > 0 && returnedOf(i) >= Number(i.quantity) - 0.0005;
+/** Časť sumy položky pripadajúca na vrátené kusy. */
+const returnedValue = (i: ReceiptItem) => (Number(i.quantity) > 0 ? (Number(i.total) * returnedOf(i)) / Number(i.quantity) : 0);
+/** Kusy sa dajú vracať po jednom len pri celom počte nad 1 — inak je to všetko alebo nič. */
+const countable = (i: ReceiptItem) => Number.isInteger(Number(i.quantity)) && Number(i.quantity) > 1;
+
+const refunded = computed(() => Number(props.transaction.refunded_amount ?? 0));
+const returnedSum = computed(() => items.value.reduce((s, i) => s + returnedValue(i), 0));
+const returnDiff = computed(() => refunded.value - returnedSum.value);
+
+function setReturned(item: ReceiptItem, quantity: number) {
+    const value = Math.min(Math.max(quantity, 0), Number(item.quantity));
+    if (value === returnedOf(item)) return;
+    router.patch(`/receipt-items/${item.id}/returned`, { returned_quantity: value }, { preserveScroll: true });
+}
 
 const form = useForm<{ file: File | null }>({ file: null });
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -242,6 +263,38 @@ const working = computed(() => form.processing || busy.value);
                 Na bločku je {{ eur(Number(receipt.total)) }}, transakcia má {{ eur(Number(transaction.amount)) }}.
             </div>
 
+            <!-- Vrátenie na transakcii vs. položky označené ako vrátené -->
+            <div
+                v-if="refunded > 0 && returnedSum < 0.005"
+                style="
+                    padding: 11px 13px;
+                    border-radius: 12px;
+                    background: #eef6ff;
+                    color: #2a6ebd;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    margin-bottom: 12px;
+                    line-height: 1.5;
+                "
+            >
+                Z nákupu sa vrátilo {{ eur(refunded) }} — označ, ktoré položky si vrátil, nech sa nerátajú v prehľade Položky.
+            </div>
+            <div
+                v-else-if="returnedSum >= 0.005 && Math.abs(returnDiff) > 0.011"
+                style="
+                    padding: 11px 13px;
+                    border-radius: 12px;
+                    background: #fdf4e3;
+                    color: #a06a1e;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    margin-bottom: 12px;
+                    line-height: 1.5;
+                "
+            >
+                Vrátené položky sú za {{ eur(returnedSum) }}, na transakcii je vrátených {{ eur(refunded) }}.
+            </div>
+
             <div
                 v-for="i in items"
                 :key="i.id"
@@ -268,11 +321,13 @@ const working = computed(() => form.processing || busy.value);
                         @change="saveItem(i, { name: ($event.target as HTMLInputElement).value })"
                         @keydown.enter="($event.target as HTMLInputElement).blur()"
                     />
-                    <div
-                        style="font-size: 14px; font-weight: 800; white-space: nowrap"
-                        :style="{ color: Number(i.total) < 0 ? '#2ba35a' : '#20212e' }"
-                    >
-                        {{ eurS(Number(i.total)) }}
+                    <div style="text-align: right; white-space: nowrap">
+                        <div style="font-size: 14px; font-weight: 800" :style="{ color: Number(i.total) < 0 ? '#2ba35a' : '#20212e' }">
+                            {{ eurS(Number(i.total) - returnedValue(i)) }}
+                        </div>
+                        <div v-if="returnedOf(i) > 0" style="font-size: 11.5px; font-weight: 600; color: #b0b2bd; text-decoration: line-through">
+                            {{ eur(Number(i.total)) }}
+                        </div>
                     </div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap">
@@ -309,9 +364,65 @@ const working = computed(() => form.processing || busy.value);
                         <option v-for="(label, key) in itemCategories" :key="key" :value="key">{{ label }}</option>
                     </select>
                 </div>
+
+                <!-- Vrátenie položky do obchodu -->
+                <div v-if="i.kind === 'item'" style="display: flex; align-items: center; gap: 8px; margin-top: 8px">
+                    <template v-if="countable(i)">
+                        <span style="font-size: 11.5px; font-weight: 700" :style="{ color: returnedOf(i) > 0 ? '#2ba35a' : '#9a9cab' }">
+                            Vrátené {{ num(returnedOf(i)) }} z {{ num(Number(i.quantity)) }}
+                        </span>
+                        <button
+                            type="button"
+                            style="
+                                width: 26px;
+                                height: 26px;
+                                border-radius: 8px;
+                                background: #f1efe8;
+                                color: #61637a;
+                                font-weight: 800;
+                                font-size: 14px;
+                            "
+                            :disabled="returnedOf(i) <= 0"
+                            :style="{ opacity: returnedOf(i) <= 0 ? 0.4 : 1 }"
+                            title="O kus menej vrátených"
+                            @click="setReturned(i, returnedOf(i) - 1)"
+                        >
+                            −
+                        </button>
+                        <button
+                            type="button"
+                            style="
+                                width: 26px;
+                                height: 26px;
+                                border-radius: 8px;
+                                background: #f1efe8;
+                                color: #61637a;
+                                font-weight: 800;
+                                font-size: 14px;
+                            "
+                            :disabled="fullyReturned(i)"
+                            :style="{ opacity: fullyReturned(i) ? 0.4 : 1 }"
+                            title="O kus viac vrátených"
+                            @click="setReturned(i, returnedOf(i) + 1)"
+                        >
+                            +
+                        </button>
+                    </template>
+                    <button
+                        v-else
+                        type="button"
+                        style="font-size: 11.5px; font-weight: 800; padding: 5px 10px; border-radius: 8px"
+                        :style="{ background: fullyReturned(i) ? '#eefaf1' : '#f1efe8', color: fullyReturned(i) ? '#2ba35a' : '#61637a' }"
+                        :title="fullyReturned(i) ? 'Zrušiť vrátenie položky' : 'Označiť položku ako vrátenú do obchodu'"
+                        @click="setReturned(i, fullyReturned(i) ? 0 : Number(i.quantity))"
+                    >
+                        {{ fullyReturned(i) ? '✓ Vrátené' : 'Vrátené?' }}
+                    </button>
+                </div>
             </div>
             <div style="font-size: 11.5px; color: #9a9cab; font-weight: 500; margin: 10px 2px 16px; line-height: 1.5">
-                Názov a kategóriu môžeš opraviť — oprava platí pre všetky rovnaké položky, aj na ďalších bločkoch.
+                Názov a kategóriu môžeš opraviť — oprava platí pre všetky rovnaké položky, aj na ďalších bločkoch. Vrátené kusy sa nerátajú v prehľade
+                Položky; vrátenie peňazí na transakcii sa tým nemení.
             </div>
 
             <div style="display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap">

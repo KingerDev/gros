@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\DB;
  *
  * Obdobie sa berie z dátumu transakcie (rovnako ako všade inde), nie z času
  * na bločku. Transakcie vylúčené z analýzy sa nerátajú; zálohy za obaly sú
- * vedené zvlášť, lebo to nie sú minuté peniaze.
+ * vedené zvlášť, lebo to nie sú minuté peniaze. Kusy označené ako vrátené
+ * sa z útraty aj z množstva odrátajú.
  */
 class ReceiptItemAnalytics
 {
@@ -24,15 +25,17 @@ class ReceiptItemAnalytics
 
         $items = $this->base($user, $period)
             ->where('receipt_items.kind', ReceiptItem::KIND_ITEM)
+            // celé vrátená položka nie je nákup — v rebríčku nemá čo robiť
+            ->whereColumn('receipt_items.returned_quantity', '<', 'receipt_items.quantity')
             ->groupBy('receipt_items.name', 'receipt_items.category')
             ->orderByDesc('spent')
             ->limit(200)
             ->get([
                 'receipt_items.name',
                 'receipt_items.category',
-                DB::raw('SUM(receipt_items.total) as spent'),
+                DB::raw('SUM'.ReceiptItem::KEPT_TOTAL.' as spent'),
                 DB::raw('COUNT(DISTINCT receipt_items.receipt_id) as purchases'),
-                DB::raw('SUM(receipt_items.quantity) as quantity'),
+                DB::raw('SUM'.ReceiptItem::KEPT_QUANTITY.' as quantity'),
                 DB::raw('MAX(receipt_items.unit) as unit'),
             ])
             ->map(fn ($r) => [
@@ -60,7 +63,7 @@ class ReceiptItemAnalytics
         $totals = $this->base($user, $period)
             ->selectRaw('COUNT(DISTINCT receipt_items.receipt_id) as receipts')
             ->selectRaw('SUM(CASE WHEN receipt_items.kind = ? THEN receipt_items.total ELSE 0 END) as deposits', [ReceiptItem::KIND_DEPOSIT])
-            ->selectRaw('SUM(CASE WHEN receipt_items.kind <> ? THEN receipt_items.total ELSE 0 END) as spent', [ReceiptItem::KIND_DEPOSIT])
+            ->selectRaw('SUM(CASE WHEN receipt_items.kind <> ? THEN '.ReceiptItem::KEPT_TOTAL.' ELSE 0 END) as spent', [ReceiptItem::KIND_DEPOSIT])
             ->first();
 
         return [
@@ -81,7 +84,7 @@ class ReceiptItemAnalytics
         return $this->base($user, $period)
             ->where('receipt_items.kind', ReceiptItem::KIND_ITEM)
             ->groupBy('receipt_items.category')
-            ->get(['receipt_items.category', DB::raw('SUM(receipt_items.total) as spent')])
+            ->get(['receipt_items.category', DB::raw('SUM'.ReceiptItem::KEPT_TOTAL.' as spent')])
             ->pluck('spent', 'category')
             ->map(fn ($v) => round((float) $v, 2))
             ->all();

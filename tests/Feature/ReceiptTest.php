@@ -384,4 +384,105 @@ class ReceiptTest extends TestCase
         $this->assertEqualsWithDelta(0.45, $props['totals']['deposits'], 0.001);
         $this->assertEqualsWithDelta(5.86, $props['totals']['spent'], 0.001);
     }
+
+    public function test_returned_item_is_left_out_of_items_analysis(): void
+    {
+        $this->travelTo(CarbonImmutable::create(2026, 11, 20));
+
+        // dve formy po 5,69 € na jednom riadku, jedna sa vrátila
+        $this->fakeExtractor($this->billa([
+            'merchant' => 'Alza',
+            'uid' => null,
+            'total' => 13.37,
+            'items' => [
+                $this->item('Forma na samrole', 'Forma na šamrole', 'domacnost', 11.38, ['quantity' => 2, 'unit_price' => 5.69]),
+                $this->item('Doritos GoldenS90g', 'Doritos', 'slane', 1.99),
+            ],
+        ]));
+        $txn = $this->expense(['amount' => 13.37, 'date' => '2026-11-10']);
+        $this->upload($txn);
+
+        $forma = $txn->receipt->items->firstWhere('name', 'Forma na šamrole');
+        $doritos = $txn->receipt->items->firstWhere('name', 'Doritos');
+
+        $this->actingAs($this->user)
+            ->patch("/receipt-items/{$forma->id}/returned", ['returned_quantity' => 1])
+            ->assertSessionHasNoErrors();
+        $this->actingAs($this->user)->patch("/receipt-items/{$doritos->id}/returned", ['returned_quantity' => 1]);
+
+        $props = $this->actingAs($this->user)->get('/items?period=month&ref=2026-11')->viewData('page')['props'];
+
+        $items = collect($props['items']);
+        $this->assertCount(1, $items); // celé vrátené Doritos vypadli
+        $this->assertEqualsWithDelta(5.69, $items->first()['spent'], 0.001);
+        $this->assertEqualsWithDelta(1, $items->first()['quantity'], 0.001);
+        $this->assertEqualsWithDelta(5.69, $props['totals']['spent'], 0.001);
+        $this->assertEqualsWithDelta(5.69, collect($props['categories'])->firstWhere('key', 'domacnost')['spent'], 0.001);
+        $this->assertEqualsWithDelta(0, collect($props['categories'])->firstWhere('key', 'slane')['spent'] ?? 0, 0.001);
+
+        // zrušenie vrátenia vráti položku do analýzy
+        $this->actingAs($this->user)->patch("/receipt-items/{$doritos->id}/returned", ['returned_quantity' => 0]);
+        $props = $this->actingAs($this->user)->get('/items?period=month&ref=2026-11')->viewData('page')['props'];
+        $this->assertCount(2, $props['items']);
+    }
+
+    public function test_returned_quantity_is_validated_and_owned(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $txn = $this->expense();
+        $this->upload($txn);
+
+        $cola = $txn->receipt->items->firstWhere('raw_name', 'COCA-COLA ZERO 2L');
+        $deposit = $txn->receipt->items->firstWhere('kind', ReceiptItem::KIND_DEPOSIT);
+
+        $this->actingAs($this->user)->patch("/receipt-items/{$cola->id}/returned", ['returned_quantity' => 2])->assertSessionHasErrors('returned_quantity');
+        $this->actingAs($this->user)->patch("/receipt-items/{$cola->id}/returned", ['returned_quantity' => -1])->assertSessionHasErrors('returned_quantity');
+        $this->actingAs($this->user)->patch("/receipt-items/{$deposit->id}/returned", ['returned_quantity' => 1])->assertSessionHasErrors('returned_quantity');
+        $this->actingAs(User::factory()->create())->patch("/receipt-items/{$cola->id}/returned", ['returned_quantity' => 1])->assertForbidden();
+
+        $this->assertSame('0.000', $cola->fresh()->returned_quantity);
+    }
+
+    public function test_rereading_keeps_returned_marks_but_new_file_resets_them(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $txn = $this->expense();
+        $this->upload($txn);
+
+        $cola = $txn->receipt->items->firstWhere('raw_name', 'COCA-COLA ZERO 2L');
+        $this->actingAs($this->user)->patch("/receipt-items/{$cola->id}/returned", ['returned_quantity' => 1]);
+
+        $this->actingAs($this->user)->post("/receipts/{$txn->receipt->id}/reprocess");
+        $reread = $txn->receipt->fresh()->items;
+        $this->assertSame('1.000', $reread->firstWhere('raw_name', 'COCA-COLA ZERO 2L')->returned_quantity);
+        $this->assertSame(1, $reread->where('returned_quantity', '>', 0)->count());
+
+        $this->upload($txn);
+        $this->assertSame(0, $txn->receipt->fresh()->items->where('returned_quantity', '>', 0)->count());
+    }
+
+    public function test_unit_price_without_vat_is_recomputed_from_line_total(): void
+    {
+        // faktúra z e-shopu: model vrátil jednotkovú cenu bez DPH, sumu riadku s DPH
+        $this->fakeExtractor($this->billa([
+            'merchant' => 'SOXLAND',
+            'uid' => null,
+            'total' => 18.40,
+            'items' => [
+                $this->item('Dámske ponožky Daisy', 'Dámske ponožky Daisy', 'oblecenie', 15.90, ['unit' => 'pár', 'unit_price' => 12.93]),
+                $this->item('Doprava Packeta Z-BOX', 'Doprava Packeta Z-BOX', 'doprava', 2.50, ['unit_price' => 2.03]),
+                // správny riadok so zľavou ostáva nedotknutý
+                $this->item('Tiger energy speed', 'Tiger Speed', 'nealko', 0.00, ['unit_price' => 1.55, 'discount' => 1.55]),
+            ],
+        ]));
+        $txn = $this->expense(['amount' => 18.40]);
+        $this->upload($txn);
+
+        $items = $txn->receipt->items;
+        $this->assertSame(Receipt::STATUS_OK, $txn->receipt->status);
+        $this->assertSame('15.90', $items[0]->unit_price);
+        $this->assertSame('2.50', $items[1]->unit_price);
+        $this->assertSame('doprava', $items[1]->category);
+        $this->assertSame('1.55', $items[2]->unit_price);
+    }
 }

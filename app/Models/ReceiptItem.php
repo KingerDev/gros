@@ -17,13 +17,23 @@ class ReceiptItem extends Model
 
     public const KINDS = [self::KIND_ITEM, self::KIND_DEPOSIT, self::KIND_DISCOUNT];
 
+    /**
+     * SQL: čo položka stála po odrátaní vrátených kusov. Vrátenie sa značí
+     * ručne (returned_quantity) — vrátenia transakcií o položkách nevedia.
+     */
+    public const KEPT_TOTAL = '(CASE WHEN receipt_items.quantity > 0 THEN receipt_items.total * (receipt_items.quantity - receipt_items.returned_quantity) / receipt_items.quantity ELSE receipt_items.total END)';
+
+    /** SQL: koľko kusov ostalo po vrátení. */
+    public const KEPT_QUANTITY = '(receipt_items.quantity - receipt_items.returned_quantity)';
+
     protected $fillable = [
         'receipt_id', 'position', 'raw_name', 'name', 'category', 'kind',
-        'quantity', 'unit', 'unit_price', 'discount', 'total',
+        'quantity', 'returned_quantity', 'unit', 'unit_price', 'discount', 'total',
     ];
 
     protected $casts = [
         'quantity' => 'decimal:3',
+        'returned_quantity' => 'decimal:3',
         'unit_price' => 'decimal:2',
         'discount' => 'decimal:2',
         'total' => 'decimal:2',

@@ -27,11 +27,11 @@ class ClaudeReceiptExtractor implements ReceiptExtractor
     Položky (v poradí ako na doklade):
     - raw_name: názov presne tak, ako je vytlačený, len s jednou medzerou medzi slovami.
     - name: krátky čitateľný názov výrobku — značka (ak je uvedená) a druh výrobku, bez gramáže, objemu, kódov a skratiek pokladne. Rovnaký výrobok z rôznych obchodov má dostať rovnaký názov. Príklady: „COCA-COLA ZERO 2L" → „Coca-Cola Zero", „RAJO MLIEKO POLOT. 1,5% 1L" → „Rajo mlieko polotučné", „ROZOK BIELY 40G" → „Rožok biely".
-    - category: jedna z ponúknutých kategórií; ak sa nehodí žiadna, „ine".
+    - category: jedna z ponúknutých kategórií; ak sa nehodí žiadna, „ine". Doručenie, poštovné, balné, dobierka a servisné poplatky patria do „doprava".
     - kind: „item" pre bežný tovar alebo službu; „deposit" pre zálohu za obal (ZÁLOHA PET, PLECH, fľaša); „discount" len pre zľavu, ktorú nevieš priradiť konkrétnym položkám.
-    - quantity, unit, unit_price: množstvo, jednotka (ks, kg, l…) a cena za jednotku pred zľavou.
+    - quantity, unit, unit_price: množstvo, jednotka (ks, kg, l…) a cena za jednotku pred zľavou, vždy s DPH. Faktúry často uvádzajú jednotkovú cenu bez DPH — vtedy použi cenu s DPH z toho istého riadku, aby platilo quantity × unit_price − discount = total.
     - discount: zľava pripadajúca na položku ako kladné číslo, inak 0.
-    - total: čo položka reálne stála, teda po odrátaní zľavy.
+    - total: čo položka reálne stála s DPH, teda po odrátaní zľavy.
 
     Zľavy: riadok so zľavou (záporná suma), ktorý patrí ku konkrétnym položkám, nevypisuj ako samostatnú položku — rozpočítaj ho medzi tie položky (do discount) a zníž im total. Zľava „2 x ZĽAVA MULTI −1,12" za dvoma rovnakými výrobkami znamená 0,56 na každý z nich. Samostatný riadok kind „discount" so záporným total použi len vtedy, keď sa zľava týka celého nákupu.
 

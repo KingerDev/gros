@@ -27,7 +27,7 @@ class ReceiptProcessor
     /**
      * @throws DuplicateReceiptException keď je ten istý doklad už pri inej transakcii
      */
-    public function process(Receipt $receipt): Receipt
+    public function process(Receipt $receipt, bool $keepReturned = true): Receipt
     {
         try {
             $pdf = Storage::disk(config('receipts.disk'))->get($receipt->file_path);
@@ -55,6 +55,9 @@ class ReceiptProcessor
 
         $items = $this->normalize($data['items']);
         $items = $this->applyRemembered($receipt->user_id, $items);
+        if ($keepReturned) {
+            $items = $this->keepReturned($receipt, $items);
+        }
 
         $total = round((float) $data['total'], 2);
         $sum = round(array_sum(array_column($items, 'total')), 2);
@@ -102,17 +105,28 @@ class ReceiptProcessor
                 continue;
             }
 
+            $quantity = round((float) ($item['quantity'] ?? 1), 3);
+            $unitPrice = round((float) ($item['unit_price'] ?? 0), 2);
+            $discount = round(abs((float) ($item['discount'] ?? 0)), 2);
+            $total = round((float) ($item['total'] ?? 0), 2);
+
+            // Jednotková cena musí sedieť so sumou riadku. Keď nesedí (typicky cena bez DPH
+            // z faktúry), verí sa sume — tá je kontrolovaná oproti dokladu — a cena sa dopočíta.
+            if ($quantity > 0 && abs($quantity * $unitPrice - $discount - $total) > 0.02) {
+                $unitPrice = round(($total + $discount) / $quantity, 2);
+            }
+
             $rows[] = [
                 'position' => $i,
                 'raw_name' => $raw !== '' ? $raw : $name,
                 'name' => $name !== '' ? $name : $raw,
                 'category' => isset($categories[$item['category'] ?? '']) ? $item['category'] : 'ine',
                 'kind' => in_array($item['kind'] ?? '', ReceiptItem::KINDS, true) ? $item['kind'] : ReceiptItem::KIND_ITEM,
-                'quantity' => round((float) ($item['quantity'] ?? 1), 3),
+                'quantity' => $quantity,
                 'unit' => filled($item['unit'] ?? null) ? Str::limit(trim($item['unit']), 16, '') : null,
-                'unit_price' => round((float) ($item['unit_price'] ?? 0), 2),
-                'discount' => round(abs((float) ($item['discount'] ?? 0)), 2),
-                'total' => round((float) ($item['total'] ?? 0), 2),
+                'unit_price' => $unitPrice,
+                'discount' => $discount,
+                'total' => $total,
             ];
         }
 
@@ -139,6 +153,29 @@ class ReceiptProcessor
                 $item['name'] = $hit->name;
                 $item['category'] = $hit->category;
             }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Opätovné čítanie toho istého súboru položky zmaže a založí nanovo —
+     * ručne označené vrátenia sa prenesú na položky s rovnakým textom
+     * (pri viacerých rovnakých riadkoch v poradí, ako idú za sebou).
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @return list<array<string, mixed>>
+     */
+    protected function keepReturned(Receipt $receipt, array $items): array
+    {
+        $marked = $receipt->items()->get(['raw_name', 'returned_quantity'])
+            ->groupBy('raw_name')
+            ->map(fn ($rows) => $rows->pluck('returned_quantity')->map(fn ($v) => (float) $v)->all())
+            ->all();
+
+        foreach ($items as &$item) {
+            $returned = isset($marked[$item['raw_name']]) ? (float) array_shift($marked[$item['raw_name']]) : 0.0;
+            $item['returned_quantity'] = $item['kind'] === ReceiptItem::KIND_ITEM ? min($returned, max(0.0, (float) $item['quantity'])) : 0.0;
         }
 
         return $items;

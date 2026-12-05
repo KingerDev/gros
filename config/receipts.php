@@ -42,6 +42,7 @@ return [
         'zvierata' => 'Zvieratá',
         'oblecenie' => 'Oblečenie',
         'elektronika' => 'Elektronika',
+        'doprava' => 'Doprava a poplatky',
         'ine' => 'Iné',
     ],
 

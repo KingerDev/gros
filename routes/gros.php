@@ -50,6 +50,7 @@ Route::get('receipts/{receipt}/file', [ReceiptController::class, 'file'])->name(
 Route::post('receipts/{receipt}/reprocess', [ReceiptController::class, 'reprocess'])->middleware('throttle:20,1')->name('receipts.reprocess');
 Route::delete('receipts/{receipt}', [ReceiptController::class, 'destroy'])->name('receipts.destroy');
 Route::patch('receipt-items/{item}', [ReceiptController::class, 'updateItem'])->name('receipt-items.update');
+Route::patch('receipt-items/{item}/returned', [ReceiptController::class, 'returnItem'])->name('receipt-items.returned');
 
 // Investície
 Route::get('investments', [InvestmentController::class, 'index'])->name('investments.index');

@@ -78,7 +78,8 @@ class ReceiptController extends Controller
         }
 
         try {
-            $processor->process($receipt);
+            // iný súbor = iný doklad, staré označenia vrátených kusov k nemu nepatria
+            $processor->process($receipt, keepReturned: false);
         } catch (DuplicateReceiptException $e) {
             // nový súbor patrí inej transakcii — vráť všetko do pôvodného stavu
             if ($oldPath) {
@@ -159,6 +160,29 @@ class ReceiptController extends Controller
             ->update(['name' => Str::squish($data['name']), 'category' => $data['category']]);
 
         return back()->with('success', 'Položka upravená.');
+    }
+
+    /**
+     * Označí, koľko kusov položky sa vrátilo do obchodu (0 = nič). Tá časť sa
+     * prestane rátať v prehľade Položky; zostatky ani vrátenia transakcií sa nemenia.
+     */
+    public function returnItem(Request $request, ReceiptItem $item): RedirectResponse
+    {
+        abort_unless($item->receipt->user_id === $request->user()->id, 403);
+
+        if ($item->kind !== ReceiptItem::KIND_ITEM) {
+            throw ValidationException::withMessages(['returned_quantity' => 'Vrátiť sa dá len tovar, nie záloha ani zľava.']);
+        }
+
+        $data = $request->validate([
+            'returned_quantity' => ['required', 'numeric', 'min:0', 'max:'.(float) $item->quantity],
+        ], [
+            'returned_quantity.max' => 'Vrátiť sa nedá viac, než sa kúpilo.',
+        ]);
+
+        $item->update(['returned_quantity' => $data['returned_quantity']]);
+
+        return back()->with('success', (float) $data['returned_quantity'] > 0 ? 'Položka označená ako vrátená.' : 'Vrátenie položky zrušené.');
     }
 
     protected function duplicateMessage(DuplicateReceiptException $e): string
