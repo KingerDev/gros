@@ -25,6 +25,8 @@ interface Txn {
     exclusion_reason: string | null;
     source: string | null;
     refund_for_id: number | null;
+    /** Nákup, ku ktorému toto vrátenie patrí (len pri vráteniach). */
+    refund_for?: { id: number; note: string | null; category_id: number | null; date: string; amount: number | string } | null;
     refunded_amount: number | string;
     account: AccountRef | null;
     to_account: AccountRef | null;
@@ -54,6 +56,20 @@ const hasTransfers = computed(() => props.transfersIn > 0 || props.transfersOut 
 const { eur, eurS, gradient, soft, catName, catColor, catGlyph, hexToRgba, formatDate } = useGros();
 
 // Smer prevodu voči tomuto účtu
+// ── Vrátenie peňazí: nemá vlastnú kategóriu, patrí k svojmu nákupu ───────
+/** Kategória na ikonu — vrátenie si ju požičia od nákupu, ku ktorému patrí. */
+function iconCategory(t: Txn): number | null {
+    return t.refund_for_id ? (t.refund_for?.category_id ?? null) : t.category_id;
+}
+/** Názov nákupu, ku ktorému vrátenie patrí. */
+function purchaseName(t: Txn): string {
+    return t.refund_for ? t.refund_for.note || catName(t.refund_for.category_id) : 'nákup';
+}
+function rowTitle(t: Txn): string {
+    if (t.refund_for_id) return t.note || `Vrátenie: ${purchaseName(t)}`;
+    return t.note || catName(t.category_id);
+}
+
 function transferOut(t: Txn): boolean {
     return t.account_id === props.account.id;
 }
@@ -251,12 +267,12 @@ function editRow(t: Txn) {
                                 font-size: 16px;
                                 flex-shrink: 0;
                             "
-                            :style="{ background: hexToRgba(catColor(t.category_id), 0.14), color: catColor(t.category_id) }"
-                            >{{ catGlyph(t.category_id) }}</span
+                            :style="{ background: hexToRgba(catColor(iconCategory(t)), 0.14), color: catColor(iconCategory(t)) }"
+                            >{{ catGlyph(iconCategory(t)) }}</span
                         >
                         <div style="flex: 1; min-width: 0">
                             <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap">
-                                <span style="font-size: 14.5px; font-weight: 700">{{ t.note || catName(t.category_id) }}</span>
+                                <span style="font-size: 14.5px; font-weight: 700">{{ rowTitle(t) }}</span>
                                 <TxnTags
                                     :event-id="t.event_id"
                                     :source="t.source"
@@ -268,7 +284,14 @@ function editRow(t: Txn) {
                                 />
                             </div>
                             <div style="font-size: 12px; color: #9a9cab; font-weight: 500">
-                                {{ t.refund_for_id ? 'Vrátenie peňazí' : catName(t.category_id) }} · {{ formatDate(t.date) }}
+                                <template v-if="t.refund_for_id">
+                                    Vrátenie k nákupu {{ purchaseName(t)
+                                    }}<template v-if="t.refund_for">
+                                        ({{ eur(Number(t.refund_for.amount)) }}, {{ formatDate(t.refund_for.date) }})</template
+                                    >
+                                </template>
+                                <template v-else>{{ catName(t.category_id) }}</template>
+                                · {{ formatDate(t.date) }}
                             </div>
                         </div>
                         <div

@@ -31,7 +31,12 @@ class TransactionController extends Controller
         // filter typu a CSV export si nad načítaným zoznamom robí frontend.
         $transactions = $period->apply(
             $user->transactions()
-                ->with(['account:id,name,color', 'toAccount:id,name,color', 'refunds:id,refund_for_id,amount,date,note,account_id', 'receipt.items'])
+                ->with(['account:id,name,color', 'toAccount:id,name,color', 'refunds:id,refund_for_id,amount,date,note,account_id', 'receipt.items',
+                    // dobropis priložený k vráteniu
+                    'refunds.receipt',
+                    // pri vrátení: ku ktorému nákupu patrí (môže byť mimo zobrazeného obdobia)
+                    'refundFor:id,note,category_id,date,amount',
+                ])
         )
             ->orderByDesc('date')
             ->orderByDesc('id')

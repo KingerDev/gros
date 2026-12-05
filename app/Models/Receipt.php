@@ -20,6 +20,9 @@ class Receipt extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    /** Len príloha bez čítania položiek — dobropis priložený k vráteniu peňazí. */
+    public const STATUS_ATTACHED = 'attached';
+
     protected $fillable = [
         'user_id', 'transaction_id', 'uid', 'merchant', 'issued_at', 'total',
         'file_path', 'original_name', 'status', 'error',

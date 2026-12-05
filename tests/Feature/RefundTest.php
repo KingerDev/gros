@@ -305,4 +305,25 @@ class RefundTest extends TestCase
         $this->assertNull($refund->refund_for_id);
         $this->assertSame(200.0, app(AnalyticsService::class)->summary($this->user, $this->thisMonth())['income']);
     }
+
+    public function test_refund_row_carries_its_purchase_even_outside_the_period(): void
+    {
+        // nákup v novembri, peniaze sa vrátili až v decembri
+        $purchase = $this->expense(['amount' => 11.38, 'date' => '2026-11-27', 'note' => 'Alza - forma']);
+        $this->actingAs($this->user)->post("/transactions/{$purchase->id}/refunds", [
+            'amount' => 5.69, 'account_id' => $this->account->id, 'date' => '2026-12-02', 'note' => 'Vrátená 1 z 2',
+        ])->assertSessionHasNoErrors();
+
+        $rows = $this->actingAs($this->user)->get('/transactions?period=month&ref=2026-12')->viewData('page')['props']['transactions'];
+        $refund = collect($rows)->firstWhere('note', 'Vrátená 1 z 2');
+
+        $this->assertSame($purchase->id, $refund['refund_for']['id']);
+        $this->assertSame('Alza - forma', $refund['refund_for']['note']);
+        $this->assertSame($this->category->id, $refund['refund_for']['category_id']);
+        $this->assertStringStartsWith('2026-11-27', $refund['refund_for']['date']);
+
+        // aj na detaile účtu
+        $rows = $this->actingAs($this->user)->get("/accounts/{$this->account->id}")->viewData('page')['props'];
+        $this->assertSame($purchase->id, collect($rows['transactions'])->firstWhere('note', 'Vrátená 1 z 2')['refund_for']['id']);
+    }
 }

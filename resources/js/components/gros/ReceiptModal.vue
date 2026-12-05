@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
+import { suggestReturn } from '@/lib/returnSuggestion';
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -71,6 +72,21 @@ const countable = (i: ReceiptItem) => Number.isInteger(Number(i.quantity)) && Nu
 const refunded = computed(() => Number(props.transaction.refunded_amount ?? 0));
 const returnedSum = computed(() => items.value.reduce((s, i) => s + returnedValue(i), 0));
 const returnDiff = computed(() => refunded.value - returnedSum.value);
+
+/** Keď vrátená suma sedí na ceny položiek jediným spôsobom, ponúkne sa označenie na jedno kliknutie. */
+const suggestion = computed(() => {
+    const s = returnDiff.value > 0.011 ? suggestReturn(items.value, returnDiff.value) : null;
+    return s && !s.ambiguous ? s : null;
+});
+
+function applySuggestion() {
+    if (!receipt.value || !suggestion.value) return;
+    router.patch(
+        `/receipts/${receipt.value.id}/returned`,
+        { items: suggestion.value.picks.map((p) => ({ id: p.id, returned_quantity: p.returned_quantity })) },
+        { preserveScroll: true },
+    );
+}
 
 function setReturned(item: ReceiptItem, quantity: number) {
     const value = Math.min(Math.max(quantity, 0), Number(item.quantity));
@@ -287,6 +303,24 @@ const working = computed(() => form.processing || busy.value);
                 "
             >
                 Z nákupu sa vrátilo {{ eur(refunded) }} — označ, ktoré položky si vrátil, nech sa nerátajú v prehľade Položky.
+                <div v-if="suggestion" style="margin-top: 8px">
+                    Sedí to na: <strong>{{ suggestion.picks.map((p) => `${p.units}× ${p.name}`).join(', ') }}</strong>
+                    <button
+                        type="button"
+                        style="
+                            margin-left: 8px;
+                            padding: 6px 11px;
+                            border-radius: 9px;
+                            background: #2a6ebd;
+                            color: #fff;
+                            font-size: 12px;
+                            font-weight: 800;
+                        "
+                        @click="applySuggestion"
+                    >
+                        Označiť
+                    </button>
+                </div>
             </div>
             <div
                 v-else-if="returnedSum >= 0.005 && Math.abs(returnDiff) > 0.011"

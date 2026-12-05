@@ -1043,6 +1043,10 @@ class ReceiptTest extends TestCase
         $this->assertSame(['2026-10-31', '2026-10-21', '2026-10-11', '2026-10-01'], array_column($detail['history'], 'date'));
         $this->assertSame([1.55, 1.29, 1.55, 1.65], array_map('floatval', array_column($detail['prices'], 'value')));
         $this->assertEqualsWithDelta(0.99, $detail['prices'][2]['paid'], 0.001);
+        // každý nákup odkazuje na svoj doklad, ktorý sa dá otvoriť
+        $this->assertSame($returned->receipt->id, $detail['history'][1]['receipt_id']);
+        $this->assertFalse($detail['history'][1]['is_image']);
+        $this->actingAs($this->user)->get("/receipts/{$detail['history'][1]['receipt_id']}/file")->assertOk()->assertHeader('Content-Type', 'application/pdf');
         // obchody od najlacnejšieho
         $this->assertSame(['Lidl', 'Billa'], array_column($detail['merchants'], 'merchant'));
         $this->assertEqualsWithDelta(1.29, $detail['merchants'][0]['averagePrice'], 0.001);
@@ -1061,5 +1065,79 @@ class ReceiptTest extends TestCase
         $this->actingAs(User::factory()->create())->getJson('/items/detail?name=Tiger')->assertNotFound();
         $this->actingAs($this->user)->getJson('/items/detail?name=Neexistuje')->assertNotFound();
         $this->actingAs($this->user)->getJson('/items/detail')->assertStatus(422);
+    }
+
+    public function test_credit_note_is_attached_to_refund_without_reading(): void
+    {
+        // čítanie dokladu sa pri dobropise volať nesmie
+        $this->fakeExtractor(new ReceiptExtractionException('Dobropis sa nemá čítať.'));
+
+        $purchase = $this->expense(['amount' => 11.38]);
+        $this->actingAs($this->user)->post("/transactions/{$purchase->id}/refunds", [
+            'amount' => 5.69, 'account_id' => $this->account->id, 'date' => CarbonImmutable::today()->toDateString(),
+        ]);
+        $refund = $purchase->refunds()->first();
+
+        $this->actingAs($this->user)
+            ->post("/transactions/{$refund->id}/receipt", ['file' => $this->pdf('dobropis.pdf')])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', 'Dobropis priložený.');
+
+        $note = $refund->receipt;
+        $this->assertSame(Receipt::STATUS_ATTACHED, $note->status);
+        $this->assertSame('dobropis.pdf', $note->original_name);
+        $this->assertCount(0, $note->items);
+        $this->actingAs($this->user)->get("/receipts/{$note->id}/file")->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+        // zoznam transakcií ho posiela pri vrátení aj pri nákupe (v okne vrátení)
+        $rows = collect($this->actingAs($this->user)->get('/transactions?period=all')->viewData('page')['props']['transactions']);
+        $this->assertSame($note->id, $rows->firstWhere('id', $refund->id)['receipt']['id']);
+        $this->assertSame($note->id, $rows->firstWhere('id', $purchase->id)['refunds'][0]['receipt']['id']);
+
+        // nahradenie fotkou: starý súbor zmizne, záznam ostáva jeden
+        $oldPath = $note->file_path;
+        $this->actingAs($this->user)->post("/transactions/{$refund->id}/receipt", ['file' => UploadedFile::fake()->image('dobropis.jpg', 800, 600)]);
+        $this->assertSame(1, Receipt::count());
+        $this->assertTrue($note->fresh()->is_image);
+        Storage::disk('local')->assertMissing($oldPath);
+
+        // čítať sa nedá, odstrániť áno; cudzí používateľ nič
+        $this->actingAs($this->user)->post("/receipts/{$note->id}/reprocess")->assertStatus(422);
+        $this->actingAs(User::factory()->create())->post("/transactions/{$refund->id}/receipt", ['file' => $this->pdf()])->assertForbidden();
+        $this->actingAs($this->user)->delete("/receipts/{$note->id}")->assertSessionHas('success', 'Dobropis odstránený.');
+        $this->assertSame(0, Receipt::count());
+        $this->assertCount(0, Storage::disk('local')->allFiles());
+    }
+
+    public function test_several_returned_items_are_marked_in_one_request(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $txn = $this->expense();
+        $this->upload($txn);
+        $receipt = $txn->receipt;
+        $cola = $receipt->items->firstWhere('raw_name', 'COCA-COLA ZERO 2L');
+        $doritos = $receipt->items->firstWhere('raw_name', 'Doritos GoldenS90g');
+        $deposit = $receipt->items->firstWhere('kind', ReceiptItem::KIND_DEPOSIT);
+
+        $this->actingAs($this->user)->patch("/receipts/{$receipt->id}/returned", ['items' => [
+            ['id' => $cola->id, 'returned_quantity' => 1],
+            ['id' => $doritos->id, 'returned_quantity' => 1],
+        ]])->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        $this->assertSame('1.000', $cola->fresh()->returned_quantity);
+        $this->assertSame('1.000', $doritos->fresh()->returned_quantity);
+
+        // chyba v jednej položke nezmení nič: viac než kúpené, záloha, položka z iného dokladu
+        foreach ([[$cola->id, 2], [$deposit->id, 1], [999999, 1]] as [$id, $quantity]) {
+            $this->actingAs($this->user)->patch("/receipts/{$receipt->id}/returned", ['items' => [
+                ['id' => $doritos->id, 'returned_quantity' => 0],
+                ['id' => $id, 'returned_quantity' => $quantity],
+            ]])->assertSessionHasErrors();
+            $this->assertSame('1.000', $doritos->fresh()->returned_quantity);
+        }
+
+        $this->actingAs(User::factory()->create())
+            ->patch("/receipts/{$receipt->id}/returned", ['items' => [['id' => $cola->id, 'returned_quantity' => 0]]])
+            ->assertForbidden();
     }
 }

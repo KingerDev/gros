@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
+import { suggestReturn, type ReturnableItem } from '@/lib/returnSuggestion';
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, ref } from 'vue';
 
@@ -10,6 +11,8 @@ interface RefundRow {
     date: string;
     note: string | null;
     account_id: number;
+    /** Dobropis priložený k vráteniu (len príloha, nič sa z neho nečíta). */
+    receipt?: { id: number; is_image: boolean } | null;
 }
 interface Txn {
     id: number;
@@ -21,6 +24,8 @@ interface Txn {
     note: string | null;
     refund_for_id: number | null;
     refunds?: RefundRow[];
+    /** Doklad nákupu — z jeho položiek sa navrhuje, čo sa vrátilo. */
+    receipt?: { id: number; status: string; items: ReturnableItem[] } | null;
 }
 
 const props = defineProps<{
@@ -29,7 +34,7 @@ const props = defineProps<{
     /** Všetky transakcie — z nich sa ponúkajú nespárované príjmy na spárovanie. */
     candidates: Txn[];
 }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; receipt: [] }>();
 
 const { eur, primary, primarySoft, catName, formatDate } = useGros();
 
@@ -43,6 +48,67 @@ const remaining = computed(() => Math.max(0, Number(props.transaction.amount) - 
 const pairable = computed(() =>
     props.candidates.filter((t) => t.type === 'income' && !t.refund_for_id && Number(t.amount) <= remaining.value + 0.001).slice(0, 40),
 );
+
+// ── Ktoré položky dokladu sa vrátili ────────────────────────────────────
+// Vrátenie je len suma; na doklade nákupu sa značí, čoho sa týka. Keď vrátená
+// suma sedí na ceny položiek jediným spôsobom, ponúkne sa to na jedno kliknutie.
+const receiptItems = computed(() => (props.transaction.receipt?.status === 'failed' ? [] : (props.transaction.receipt?.items ?? [])));
+const markedValue = computed(() =>
+    receiptItems.value.reduce((s, i) => {
+        const quantity = Number(i.quantity);
+        return s + (quantity > 0 ? (Number(i.total) * Number(i.returned_quantity ?? 0)) / quantity : 0);
+    }, 0),
+);
+/** Vrátené peniaze, ku ktorým ešte nie je na doklade označená položka. */
+const unmarked = computed(() => (receiptItems.value.length ? refundedTotal.value - markedValue.value : 0));
+const suggestion = computed(() => (unmarked.value > 0.011 ? suggestReturn(receiptItems.value, unmarked.value) : null));
+const marking = ref(false);
+
+function applySuggestion() {
+    const receipt = props.transaction.receipt;
+    if (!receipt || !suggestion.value) return;
+    marking.value = true;
+    router.patch(
+        `/receipts/${receipt.id}/returned`,
+        { items: suggestion.value.picks.map((p) => ({ id: p.id, returned_quantity: p.returned_quantity })) },
+        { preserveScroll: true, onFinish: () => (marking.value = false) },
+    );
+}
+
+// ── Dobropis k vráteniu ─────────────────────────────────────────────────
+const noteInput = ref<HTMLInputElement | null>(null);
+const noteFor = ref<number | null>(null);
+const noteError = ref('');
+const noteBusy = ref(false);
+
+function pickNote(r: RefundRow) {
+    noteFor.value = r.id;
+    noteError.value = '';
+    noteInput.value?.click();
+}
+
+function onNoteFile(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || noteFor.value === null) return;
+
+    noteBusy.value = true;
+    router.post(
+        `/transactions/${noteFor.value}/receipt`,
+        { file },
+        {
+            preserveScroll: true,
+            forceFormData: true,
+            onError: (errors) => (noteError.value = errors.file ?? 'Dobropis sa nepodarilo nahrať.'),
+            onFinish: () => (noteBusy.value = false),
+        },
+    );
+}
+
+function removeNote(r: RefundRow) {
+    if (r.receipt) router.delete(`/receipts/${r.receipt.id}`, { preserveScroll: true });
+}
 
 const form = useForm({
     amount: '',
@@ -63,7 +129,11 @@ function submit() {
         `/transactions/${props.transaction.id}/refunds`,
         {
             preserveScroll: true,
-            onSuccess: () => emit('close'),
+            onSuccess: () => {
+                // pri nákupe s dokladom okno ostáva — hneď ponúkne, ktoré položky sa vrátili
+                if (receiptItems.value.length) form.reset('amount', 'note');
+                else emit('close');
+            },
         },
     );
 }
@@ -149,6 +219,93 @@ function tabStyle(v: string) {
                     @click="unpair(r)"
                 >
                     Rozpárovať
+                </button>
+                <a
+                    v-if="r.receipt"
+                    :href="`/receipts/${r.receipt.id}/file`"
+                    target="_blank"
+                    rel="noopener"
+                    style="padding: 6px 10px; border-radius: 9px; background: #fff; color: #2a6ebd; font-size: 12px; font-weight: 700; flex-shrink: 0"
+                    :title="r.receipt.is_image ? 'Otvoriť fotku dobropisu' : 'Otvoriť dobropis (PDF)'"
+                >
+                    Dobropis
+                </a>
+                <button
+                    v-if="r.receipt"
+                    type="button"
+                    style="
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 9px;
+                        background: #fff;
+                        color: #9a9cab;
+                        font-size: 13px;
+                        font-weight: 800;
+                        flex-shrink: 0;
+                    "
+                    title="Odstrániť dobropis"
+                    @click="removeNote(r)"
+                >
+                    ×
+                </button>
+                <button
+                    v-else
+                    type="button"
+                    style="padding: 6px 10px; border-radius: 9px; background: #fff; color: #61637a; font-size: 12px; font-weight: 700; flex-shrink: 0"
+                    :style="{ opacity: noteBusy ? 0.6 : 1 }"
+                    :disabled="noteBusy"
+                    title="Priložiť dobropis alebo iný doklad o vrátení (PDF alebo fotka)"
+                    @click="pickNote(r)"
+                >
+                    + Dobropis
+                </button>
+            </div>
+            <input
+                ref="noteInput"
+                type="file"
+                accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"
+                style="display: none"
+                @change="onNoteFile"
+            />
+            <div v-if="noteError" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 2px">{{ noteError }}</div>
+        </div>
+
+        <!-- Ktoré položky dokladu sa vrátili -->
+        <div
+            v-if="unmarked > 0.011"
+            style="padding: 12px 14px; border-radius: 12px; margin-bottom: 18px; font-size: 12.5px; font-weight: 600; line-height: 1.5"
+            :style="{
+                background: suggestion && !suggestion.ambiguous ? '#eefaf1' : '#eef6ff',
+                color: suggestion && !suggestion.ambiguous ? '#1f7a43' : '#2a6ebd',
+            }"
+        >
+            <template v-if="suggestion && !suggestion.ambiguous">
+                Podľa dokladu to sedí na:
+                <strong>{{ suggestion.picks.map((p) => `${p.units}× ${p.name}`).join(', ') }}</strong
+                >. Po označení sa prestanú rátať v prehľade Položky.
+            </template>
+            <template v-else>
+                Z nákupu sa vrátilo {{ eur(unmarked) }}, ku ktorým nie je na doklade označená položka<template v-if="suggestion">
+                    — sedí to na viac možností</template
+                >. Označ, čo si vrátil.
+            </template>
+            <div style="display: flex; gap: 8px; margin-top: 9px; flex-wrap: wrap">
+                <button
+                    v-if="suggestion && !suggestion.ambiguous"
+                    type="button"
+                    style="padding: 8px 12px; border-radius: 10px; background: #2ba35a; color: #fff; font-size: 12.5px; font-weight: 800"
+                    :style="{ opacity: marking ? 0.7 : 1 }"
+                    :disabled="marking"
+                    @click="applySuggestion"
+                >
+                    Označiť ako vrátené
+                </button>
+                <button
+                    type="button"
+                    style="padding: 8px 12px; border-radius: 10px; background: #fff; color: #61637a; font-size: 12.5px; font-weight: 800"
+                    @click="emit('receipt')"
+                >
+                    {{ suggestion && !suggestion.ambiguous ? 'Vybrať ručne' : 'Otvoriť doklad' }}
                 </button>
             </div>
         </div>

@@ -39,6 +39,9 @@ interface Detail {
         discount: number;
         total: number;
         transaction_id: number;
+        /** Doklad (bloček alebo faktúra), z ktorého nákup je. */
+        receipt_id: number;
+        is_image: boolean;
     }[];
 }
 
@@ -227,6 +230,37 @@ const interval = computed(() => {
                         </div>
                     </div>
                     <div style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(h.total) }}</div>
+                    <a
+                        :href="`/receipts/${h.receipt_id}/file`"
+                        target="_blank"
+                        rel="noopener"
+                        style="
+                            width: 30px;
+                            height: 30px;
+                            border-radius: 9px;
+                            background: #f1efe8;
+                            color: #61637a;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            flex-shrink: 0;
+                        "
+                        :title="h.is_image ? 'Otvoriť fotku dokladu' : 'Otvoriť doklad (PDF)'"
+                    >
+                        <svg
+                            width="15"
+                            height="15"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2.2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        >
+                            <path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z" />
+                            <path d="M9 9h6M9 13h6" />
+                        </svg>
+                    </a>
                 </div>
             </div>
         </template>

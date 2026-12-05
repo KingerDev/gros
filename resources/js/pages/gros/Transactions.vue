@@ -8,6 +8,7 @@ import TransactionModal from '@/components/gros/TransactionModal.vue';
 import TxnTags from '@/components/gros/TxnTags.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import type { ReturnableItem } from '@/lib/returnSuggestion';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -22,6 +23,7 @@ interface RefundRow {
     date: string;
     note: string | null;
     account_id: number;
+    receipt?: { id: number; is_image: boolean } | null;
 }
 interface Txn {
     id: number;
@@ -37,11 +39,19 @@ interface Txn {
     exclusion_reason: string | null;
     source: string | null;
     refund_for_id: number | null;
+    /** Nákup, ku ktorému toto vrátenie patrí (len pri vráteniach). */
+    refund_for?: { id: number; note: string | null; category_id: number | null; date: string; amount: number | string } | null;
     refunded_amount: number | string;
     net_amount: number;
     refunds?: RefundRow[];
     // bloček s položkami nákupu (detail typov je v ReceiptModal)
-    receipt?: { id: number; status: 'ok' | 'mismatch' | 'failed'; items: { name: string; raw_name: string }[] } | null;
+    // (pri vrátení je to dobropis: status 'attached', bez položiek)
+    receipt?: {
+        id: number;
+        status: 'ok' | 'mismatch' | 'failed' | 'attached';
+        is_image: boolean;
+        items: (ReturnableItem & { raw_name: string })[];
+    } | null;
     account: AccountRef | null;
     to_account: AccountRef | null;
 }
@@ -99,6 +109,8 @@ function haystack(t: Txn): string {
             eventById(t.event_id)?.name ?? '',
             t.exclusion_reason ?? '',
             (t.refunds ?? []).map((r) => r.note ?? '').join(' '),
+            // vrátenie sa dá nájsť aj podľa nákupu, ku ktorému patrí
+            t.refund_for ? `${t.refund_for.note ?? ''} ${catName(t.refund_for.category_id)}` : '',
             (t.receipt?.items ?? []).map((i) => `${i.name} ${i.raw_name}`).join(' '),
             t.date,
             formatDate(t.date),
@@ -245,6 +257,34 @@ function applyEvent(eventId: number | null) {
     );
 }
 
+// ── Vrátenie peňazí: nemá vlastnú kategóriu, patrí k svojmu nákupu ───────
+/** Kategória na ikonu — vrátenie si ju požičia od nákupu, ku ktorému patrí. */
+function iconCategory(t: Txn): number | null {
+    return t.refund_for_id ? (t.refund_for?.category_id ?? null) : t.category_id;
+}
+/** Názov nákupu, ku ktorému vrátenie patrí. */
+function purchaseName(t: Txn): string {
+    return t.refund_for ? t.refund_for.note || catName(t.refund_for.category_id) : 'nákup';
+}
+function rowTitle(t: Txn): string {
+    if (t.refund_for_id) return t.note || `Vrátenie: ${purchaseName(t)}`;
+    return t.note || catName(t.category_id);
+}
+
+/**
+ * Ukáže nákup, ku ktorému vrátenie patrí: ak je v zozname, otvorí jeho okno
+ * vrátení (nákup, čo sa vrátilo, čo reálne stál), inak prejde na jeho mesiac.
+ */
+function showPurchase(t: Txn) {
+    const purchase = t.refund_for;
+    if (!purchase) return;
+    if (props.transactions.some((x) => x.id === purchase.id)) {
+        refundTxnId.value = purchase.id;
+    } else {
+        router.get('/transactions', { period: 'month', ref: purchase.date.slice(0, 7) }, { preserveScroll: true });
+    }
+}
+
 function onRowClick(t: Txn) {
     if (selecting.value) toggleSelected(t);
     else editRow(t);
@@ -256,6 +296,12 @@ const refundTxnId = ref<number | null>(null);
 const receiptTxnId = ref<number | null>(null);
 const receiptTxn = computed(() => props.transactions.find((t) => t.id === receiptTxnId.value) ?? null);
 const refundTxn = computed(() => props.transactions.find((t) => t.id === refundTxnId.value) ?? null);
+
+/** Z okna vrátení na doklad toho istého nákupu — ručné označenie vrátených položiek. */
+function openReceiptFromRefund() {
+    receiptTxnId.value = refundTxnId.value;
+    refundTxnId.value = null;
+}
 
 /** Zaškrtnutie „vylúčiť" otvorí okienko s dôvodom; odškrtnutie vráti transakciu do analýzy hneď. */
 function toggleExclusion(t: Txn) {
@@ -685,12 +731,12 @@ function exportCsv() {
                                 font-size: 16px;
                                 flex-shrink: 0;
                             "
-                            :style="{ background: hexToRgba(catColor(t.category_id), 0.14), color: catColor(t.category_id) }"
-                            >{{ catGlyph(t.category_id) }}</span
+                            :style="{ background: hexToRgba(catColor(iconCategory(t)), 0.14), color: catColor(iconCategory(t)) }"
+                            >{{ catGlyph(iconCategory(t)) }}</span
                         >
                         <div style="flex: 1; min-width: 0">
                             <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap">
-                                <span style="font-size: 14.5px; font-weight: 700">{{ t.note || catName(t.category_id) }}</span>
+                                <span style="font-size: 14.5px; font-weight: 700">{{ rowTitle(t) }}</span>
                                 <TxnTags
                                     :event-id="t.event_id"
                                     :source="t.source"
@@ -702,8 +748,22 @@ function exportCsv() {
                                 />
                             </div>
                             <div style="font-size: 12px; color: #9a9cab; font-weight: 500">
-                                {{ t.refund_for_id ? 'Vrátenie peňazí' : catName(t.category_id) }} · {{ t.account?.name ?? '—' }} ·
-                                {{ formatDate(t.date) }}
+                                <template v-if="t.refund_for_id">
+                                    Vrátenie k nákupu
+                                    <button
+                                        v-if="t.refund_for"
+                                        type="button"
+                                        style="font-weight: 700; color: #61637a; text-decoration: underline; text-underline-offset: 2px"
+                                        title="Zobraziť nákup, ku ktorému vrátenie patrí"
+                                        @click.stop="showPurchase(t)"
+                                    >
+                                        {{ purchaseName(t) }}</button
+                                    ><template v-if="t.refund_for">
+                                        ({{ eur(Number(t.refund_for.amount)) }}, {{ formatDate(t.refund_for.date) }})</template
+                                    >
+                                </template>
+                                <template v-else>{{ catName(t.category_id) }}</template>
+                                · {{ t.account?.name ?? '—' }} · {{ formatDate(t.date) }}
                             </div>
                             <div
                                 v-if="Number(t.refunded_amount ?? 0) > 0"
@@ -729,6 +789,38 @@ function exportCsv() {
                                 {{ eur(Number(t.amount)) }}
                             </div>
                         </div>
+                        <a
+                            v-if="t.refund_for_id && t.receipt && !selecting"
+                            :href="`/receipts/${t.receipt.id}/file`"
+                            target="_blank"
+                            rel="noopener"
+                            style="
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 10px;
+                                display: flex;
+                                align-items: center;
+                                justify-content: center;
+                                flex-shrink: 0;
+                            "
+                            :style="{ color: primary }"
+                            title="Otvoriť dobropis"
+                            @click.stop
+                        >
+                            <svg
+                                width="16"
+                                height="16"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2.2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            >
+                                <path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z" />
+                                <path d="M9 9h6M9 13h6" />
+                            </svg>
+                        </a>
                         <button
                             v-if="t.type === 'expense' && !t.refund_for_id && !selecting"
                             type="button"
@@ -901,6 +993,13 @@ function exportCsv() {
             :item-category-groups="itemCategoryGroups"
             @close="receiptTxnId = null"
         />
-        <RefundModal v-if="refundTxn" :transaction="refundTxn" :accounts="accounts" :candidates="transactions" @close="refundTxnId = null" />
+        <RefundModal
+            v-if="refundTxn"
+            :transaction="refundTxn"
+            :accounts="accounts"
+            :candidates="transactions"
+            @close="refundTxnId = null"
+            @receipt="openReceiptFromRefund"
+        />
     </GrosLayout>
 </template>

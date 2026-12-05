@@ -17,6 +17,7 @@ use Aws\Exception\AwsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -122,7 +123,11 @@ class ReceiptController extends Controller
     {
         abort_unless($transaction->user_id === $request->user()->id, 403);
 
-        if ($transaction->type !== 'expense' || $transaction->isRefund()) {
+        if ($transaction->isRefund()) {
+            return $this->attachCreditNote($request, $transaction, $images);
+        }
+
+        if ($transaction->type !== 'expense') {
             throw ValidationException::withMessages(['file' => 'Bloček sa dá priložiť len k výdavku.']);
         }
 
@@ -174,10 +179,39 @@ class ReceiptController extends Controller
         return back()->with(...$this->flash($receipt));
     }
 
+    /**
+     * Dobropis k vráteniu peňazí: uloží sa len ako príloha na otvorenie. Položky
+     * sa z neho nečítajú — čo sa vrátilo, sa značí na doklade pôvodného nákupu.
+     */
+    protected function attachCreditNote(Request $request, Transaction $refund, ReceiptImage $images): RedirectResponse
+    {
+        [$path, $name] = $this->saveUpload($request, $refund->user_id, $images);
+
+        $receipt = $refund->receipt;
+        $oldPath = $receipt?->file_path;
+
+        if ($receipt) {
+            $receipt->update(['file_path' => $path, 'original_name' => $name]);
+            Storage::disk(config('receipts.disk'))->delete($oldPath);
+        } else {
+            Receipt::create([
+                'user_id' => $refund->user_id,
+                'transaction_id' => $refund->id,
+                'file_path' => $path,
+                'original_name' => $name,
+                'status' => Receipt::STATUS_ATTACHED,
+            ]);
+        }
+
+        return back()->with('success', 'Dobropis priložený.');
+    }
+
     /** Znova prečíta už nahratý súbor (po chybe alebo keď položky nesedia). */
     public function reprocess(Request $request, Receipt $receipt, ReceiptProcessor $processor): RedirectResponse
     {
         abort_unless($receipt->user_id === $request->user()->id, 403);
+        // dobropis je len príloha, nič sa z neho nečíta
+        abort_if($receipt->status === Receipt::STATUS_ATTACHED, 422);
 
         // Súbor zmizol (napr. úložisko bez trvalého volume po deployi): už prečítané
         // položky tým netrpia, takže bloček ostáva, ako je — len sa nedá čítať znova.
@@ -215,9 +249,10 @@ class ReceiptController extends Controller
     {
         abort_unless($receipt->user_id === $request->user()->id, 403);
 
+        $attached = $receipt->status === Receipt::STATUS_ATTACHED;
         $receipt->delete();
 
-        return back()->with('success', 'Bloček odstránený.');
+        return back()->with('success', $attached ? 'Dobropis odstránený.' : 'Bloček odstránený.');
     }
 
     /**
@@ -336,6 +371,38 @@ class ReceiptController extends Controller
 
             return ' (úložisko: '.class_basename($e).')';
         }
+    }
+
+    /**
+     * Označí vrátené kusy pri viacerých položkách dokladu naraz — keď appka podľa
+     * vrátenej sumy navrhne, čo sa vrátilo, potvrdí sa to jedným krokom.
+     */
+    public function returnItems(Request $request, Receipt $receipt): RedirectResponse
+    {
+        abort_unless($receipt->user_id === $request->user()->id, 403);
+
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1', 'max:200'],
+            'items.*.id' => ['required', 'integer'],
+            'items.*.returned_quantity' => ['required', 'numeric', 'min:0'],
+        ]);
+
+        $items = $receipt->items()->where('kind', ReceiptItem::KIND_ITEM)->get()->keyBy('id');
+
+        foreach ($data['items'] as $i => $row) {
+            $item = $items->get($row['id']);
+            if (! $item || (float) $row['returned_quantity'] > (float) $item->quantity) {
+                throw ValidationException::withMessages(["items.$i.returned_quantity" => 'Vrátiť sa nedá viac, než sa kúpilo.']);
+            }
+        }
+
+        DB::transaction(function () use ($data, $items) {
+            foreach ($data['items'] as $row) {
+                $items->get($row['id'])->update(['returned_quantity' => $row['returned_quantity']]);
+            }
+        });
+
+        return back()->with('success', 'Vrátené položky označené.');
     }
 
     protected function duplicateMessage(DuplicateReceiptException $e): string

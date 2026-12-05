@@ -166,6 +166,9 @@ class ReceiptItemAnalytics
                 'discount' => $r['discount'],
                 'total' => $r['kept_total'],
                 'transaction_id' => $r['transaction_id'],
+                // doklad, z ktorého nákup je — otvára sa cez ReceiptController@file
+                'receipt_id' => $r['receipt_id'],
+                'is_image' => $r['is_image'],
             ])->values(),
         ];
     }
@@ -189,7 +192,7 @@ class ReceiptItemAnalytics
                 'receipt_items.receipt_id', 'receipt_items.name', 'receipt_items.category', 'receipt_items.kind',
                 'receipt_items.quantity', 'receipt_items.returned_quantity', 'receipt_items.unit',
                 'receipt_items.unit_price', 'receipt_items.discount', 'receipt_items.total',
-                'receipts.merchant', 'receipts.transaction_id', 'transactions.date',
+                'receipts.merchant', 'receipts.transaction_id', 'receipts.file_path', 'transactions.date',
             ])
             ->map(function (object $r) {
                 $quantity = (float) $r->quantity;
@@ -200,6 +203,8 @@ class ReceiptItemAnalytics
                 return [
                     'receipt_id' => (int) $r->receipt_id,
                     'transaction_id' => (int) $r->transaction_id,
+                    // fotky sa ukladajú ako JPEG, všetko ostatné je PDF (Receipt::isImage)
+                    'is_image' => str_ends_with((string) $r->file_path, '.jpg'),
                     'name' => $r->name,
                     'category' => $r->category,
                     'kind' => $r->kind,
