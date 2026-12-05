@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Account;
+use App\Models\Receipt;
 use App\Models\Transaction;
 use App\Services\AnalyticsService;
 use App\Services\CategorySuggester;
@@ -65,10 +66,14 @@ class TransactionController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $this->validated($request);
+        $receipt = $this->draftReceipt($request, $data['type']);
 
-        DB::transaction(function () use ($request, $data) {
+        DB::transaction(function () use ($request, $data, $receipt) {
             $txn = $request->user()->transactions()->create($data);
             $this->applyBalance($txn);
+
+            // doklad nahratý v okne novej transakcie čakal na jej uloženie
+            $receipt?->update(['transaction_id' => $txn->id]);
         });
 
         return back()->with('success', $data['type'] === 'transfer' ? 'Prevod pridaný.' : 'Transakcia pridaná.');
@@ -203,6 +208,25 @@ class TransactionController extends Controller
         });
 
         return back()->with('success', 'Transakcia zmazaná.');
+    }
+
+    /** Doklad nahratý vopred (ReceiptController@draft), ktorý sa má pripojiť k novej transakcii. */
+    protected function draftReceipt(Request $request, string $type): ?Receipt
+    {
+        $id = $request->validate(['receipt_id' => ['nullable', 'integer']])['receipt_id'] ?? null;
+        if (! $id) {
+            return null;
+        }
+
+        $receipt = $request->user()->receipts()->whereNull('transaction_id')->find($id);
+
+        if (! $receipt || $type !== 'expense') {
+            throw ValidationException::withMessages([
+                'receipt_id' => $receipt ? 'Doklad sa dá priložiť len k výdavku.' : 'Nahratý doklad sa nenašiel, nahraj ho znova.',
+            ]);
+        }
+
+        return $receipt;
     }
 
     /**

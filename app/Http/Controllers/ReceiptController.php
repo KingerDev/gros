@@ -14,6 +14,7 @@ use App\Services\Receipts\ReceiptItemAnalytics;
 use App\Services\Receipts\ReceiptProcessor;
 use App\Support\Period;
 use Aws\Exception\AwsException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -40,6 +41,82 @@ class ReceiptController extends Controller
         ]);
     }
 
+    /** Detail jednej položky za celú históriu: nákupy, cena v čase, obchody (JSON pre okno na stránke Položky). */
+    public function itemDetail(Request $request, ReceiptItemAnalytics $items, ItemCategories $categories): JsonResponse
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'max:191']]);
+
+        $detail = $items->detail($request->user(), $data['name']);
+        abort_if($detail === null, 404);
+
+        return response()->json($detail + [
+            'categoryLabel' => $categories->labels($request->user()->id)[$detail['category']] ?? $detail['category'],
+        ]);
+    }
+
+    /**
+     * Doklad nahratý v okne novej transakcie, ešte pred jej uložením: prečíta sa
+     * a vráti sumu, dátum a obchod na predvyplnenie formulára. K transakcii sa
+     * pripojí pri jej uložení (TransactionController@store, pole receipt_id).
+     */
+    public function draft(Request $request, ReceiptProcessor $processor, ReceiptImage $images): JsonResponse
+    {
+        $user = $request->user();
+
+        // rozpracované doklady, ku ktorým sa transakcia nikdy neuložila (zavreté okno, pád spojenia)
+        $user->receipts()->whereNull('transaction_id')->where('created_at', '<', now()->subDay())->get()->each->delete();
+
+        [$path, $name] = $this->saveUpload($request, $user->id, $images);
+
+        $receipt = Receipt::create([
+            'user_id' => $user->id,
+            'transaction_id' => null,
+            'file_path' => $path,
+            'original_name' => $name,
+            'status' => Receipt::STATUS_FAILED,
+        ]);
+
+        try {
+            $processor->process($receipt);
+        } catch (DuplicateReceiptException $e) {
+            $receipt->delete();
+
+            throw ValidationException::withMessages(['file' => $this->duplicateMessage($e)]);
+        }
+
+        if ($receipt->status === Receipt::STATUS_FAILED) {
+            $error = $receipt->error ?? 'Doklad sa nepodarilo prečítať.';
+            $receipt->delete();
+
+            throw ValidationException::withMessages(['file' => $error]);
+        }
+
+        return response()->json([
+            'id' => $receipt->id,
+            'status' => $receipt->status,
+            'merchant' => $receipt->merchant,
+            'total' => $receipt->total === null ? null : (float) $receipt->total,
+            'date' => $receipt->issued_at?->toDateString(),
+            'items_count' => $receipt->items->count(),
+        ]);
+    }
+
+    /**
+     * Zahodí doklad nahratý v okne novej transakcie, keď sa okno zavrie bez uloženia.
+     * Doklad, ktorý sa medzitým k transakcii pripojil, nechá na pokoji — okno sa po
+     * úspešnom uložení zatvára tou istou cestou a nemá ako vedieť, že už nie je rozpracovaný.
+     */
+    public function discardDraft(Request $request, Receipt $receipt): JsonResponse
+    {
+        abort_unless($receipt->user_id === $request->user()->id, 403);
+
+        if ($receipt->transaction_id === null) {
+            $receipt->delete();
+        }
+
+        return response()->json(['ok' => true]);
+    }
+
     /** Nahrá doklad (PDF alebo fotku) k výdavku a hneď z neho vyčíta položky. Existujúci nahradí. */
     public function store(Request $request, Transaction $transaction, ReceiptProcessor $processor, ReceiptImage $images): RedirectResponse
     {
@@ -49,39 +126,8 @@ class ReceiptController extends Controller
             throw ValidationException::withMessages(['file' => 'Bloček sa dá priložiť len k výdavku.']);
         }
 
-        $request->validate([
-            // fotky z mobilu bývajú veľké — pred uložením sa zmenšia (ReceiptImage)
-            'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:20480'],
-        ], [
-            'file.mimes' => 'Nahraj doklad ako PDF alebo fotku (JPG, PNG, WebP).',
-            'file.max' => 'Súbor môže mať najviac 20 MB.',
-            'file.uploaded' => 'Súbor sa nepodarilo nahrať — je príliš veľký.',
-        ]);
-
-        // čítanie dokladu je jedno volanie modelu — trvá sekundy, nie milisekundy
-        set_time_limit(120);
-
-        $file = $request->file('file');
+        [$path, $name] = $this->saveUpload($request, $transaction->user_id, $images);
         $disk = Storage::disk(config('receipts.disk'));
-        $folder = 'receipts/'.$transaction->user_id;
-
-        if ($file->getMimeType() === 'application/pdf') {
-            $path = $file->storeAs($folder, Str::uuid().'.pdf', ['disk' => config('receipts.disk')]);
-        } else {
-            try {
-                $jpeg = $images->toJpeg($file->getRealPath());
-            } catch (ReceiptExtractionException $e) {
-                throw ValidationException::withMessages(['file' => $e->getMessage()]);
-            }
-            $path = $folder.'/'.Str::uuid().'.jpg';
-            $path = $disk->put($path, $jpeg) ? $path : false;
-        }
-
-        // disk má vypnuté výnimky — nedostupné úložisko (napr. zlé S3 kľúče) sa prejaví len ako false
-        if (! $path) {
-            throw ValidationException::withMessages(['file' => 'Súbor sa nepodarilo uložiť'.$this->storageFailure().'.']);
-        }
-        $name = Str::limit($file->getClientOriginalName(), 191, '');
 
         // Nahradenie: záznam ostáva, mení sa len súbor — starý sa zahodí až po úspechu
         $receipt = $transaction->receipt;
@@ -218,6 +264,49 @@ class ReceiptController extends Controller
         $item->update(['returned_quantity' => $data['returned_quantity']]);
 
         return back()->with('success', (float) $data['returned_quantity'] > 0 ? 'Položka označená ako vrátená.' : 'Vrátenie položky zrušené.');
+    }
+
+    /**
+     * Overí nahratý súbor a uloží ho na disk dokladov (fotku zmenšenú ako JPEG).
+     *
+     * @return array{0: string, 1: string} cesta na disku a pôvodný názov súboru
+     */
+    protected function saveUpload(Request $request, int $userId, ReceiptImage $images): array
+    {
+        $request->validate([
+            // fotky z mobilu bývajú veľké — pred uložením sa zmenšia (ReceiptImage)
+            'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:20480'],
+        ], [
+            'file.mimes' => 'Nahraj doklad ako PDF alebo fotku (JPG, PNG, WebP).',
+            'file.max' => 'Súbor môže mať najviac 20 MB.',
+            'file.uploaded' => 'Súbor sa nepodarilo nahrať — je príliš veľký.',
+        ]);
+
+        // čítanie dokladu je jedno volanie modelu — trvá sekundy, nie milisekundy
+        set_time_limit(120);
+
+        $file = $request->file('file');
+        $disk = Storage::disk(config('receipts.disk'));
+        $folder = 'receipts/'.$userId;
+
+        if ($file->getMimeType() === 'application/pdf') {
+            $path = $file->storeAs($folder, Str::uuid().'.pdf', ['disk' => config('receipts.disk')]);
+        } else {
+            try {
+                $jpeg = $images->toJpeg($file->getRealPath());
+            } catch (ReceiptExtractionException $e) {
+                throw ValidationException::withMessages(['file' => $e->getMessage()]);
+            }
+            $path = $folder.'/'.Str::uuid().'.jpg';
+            $path = $disk->put($path, $jpeg) ? $path : false;
+        }
+
+        // disk má vypnuté výnimky — nedostupné úložisko (napr. zlé S3 kľúče) sa prejaví len ako false
+        if (! $path) {
+            throw ValidationException::withMessages(['file' => 'Súbor sa nepodarilo uložiť'.$this->storageFailure().'.']);
+        }
+
+        return [$path, Str::limit($file->getClientOriginalName(), 191, '')];
     }
 
     /**

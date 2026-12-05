@@ -45,6 +45,9 @@ Route::delete('transactions/{transaction}', [TransactionController::class, 'dest
 
 // Bločky k výdavkom a položky z nich
 Route::get('items', [ReceiptController::class, 'index'])->name('items.index');
+Route::get('items/detail', [ReceiptController::class, 'itemDetail'])->name('items.detail');
+Route::post('receipts', [ReceiptController::class, 'draft'])->middleware('throttle:20,1')->name('receipts.draft');
+Route::delete('receipts/{receipt}/draft', [ReceiptController::class, 'discardDraft'])->name('receipts.draft.discard');
 Route::post('transactions/{transaction}/receipt', [ReceiptController::class, 'store'])->middleware('throttle:20,1')->name('receipts.store');
 Route::get('receipts/{receipt}/file', [ReceiptController::class, 'file'])->name('receipts.file');
 Route::post('receipts/{receipt}/reprocess', [ReceiptController::class, 'reprocess'])->middleware('throttle:20,1')->name('receipts.reprocess');

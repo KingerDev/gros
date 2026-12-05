@@ -724,4 +724,342 @@ class ReceiptTest extends TestCase
         $this->assertCount(7, $receipt->fresh()->items);
         $this->actingAs($this->user)->get("/receipts/{$receipt->id}/file")->assertNotFound();
     }
+
+    /** Uloženie novej transakcie tak, ako ho posiela okno „Nová transakcia". */
+    protected function storeTransaction(array $attrs = [])
+    {
+        return $this->actingAs($this->user)->post('/transactions', array_merge([
+            'type' => 'expense',
+            'amount' => 6.31,
+            'account_id' => $this->account->id,
+            'category_id' => $this->category->id,
+            'date' => '2026-10-08',
+            'note' => 'Billa',
+        ], $attrs));
+    }
+
+    public function test_receipt_uploaded_before_transaction_prefills_and_attaches(): void
+    {
+        $this->fakeExtractor($this->billa());
+
+        $draft = $this->actingAs($this->user)
+            ->postJson('/receipts', ['file' => $this->pdf()])
+            ->assertOk()
+            ->assertJson(['merchant' => 'Billa', 'total' => 6.31, 'date' => '2026-10-08', 'items_count' => 7, 'status' => 'ok'])
+            ->json();
+
+        $receipt = Receipt::find($draft['id']);
+        $this->assertNull($receipt->transaction_id);
+
+        // kým transakcia nie je uložená, doklad sa v prehľade položiek neráta
+        $props = $this->actingAs($this->user)->get('/items?period=all')->viewData('page')['props'];
+        $this->assertSame(0, $props['totals']['receipts']);
+
+        $this->storeTransaction(['receipt_id' => $draft['id']])->assertSessionHasNoErrors();
+
+        $txn = Transaction::latest('id')->first();
+        $this->assertSame($txn->id, $receipt->fresh()->transaction_id);
+        $this->assertCount(7, $txn->receipt->items);
+        $this->assertSame(1, Receipt::count());
+
+        // ten istý doklad sa k druhej transakcii pripojiť nedá
+        $this->storeTransaction(['receipt_id' => $draft['id']])->assertSessionHasErrors('receipt_id');
+    }
+
+    public function test_draft_receipt_cannot_be_attached_by_stranger_or_to_income(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $id = $this->actingAs($this->user)->postJson('/receipts', ['file' => $this->pdf()])->json('id');
+
+        // cudzí používateľ
+        $other = User::factory()->create();
+        $otherAccount = Account::create(['user_id' => $other->id, 'name' => 'Bežný', 'type' => 'cash', 'balance' => 0, 'color' => '#4c8dff']);
+        $otherCategory = Category::create(['user_id' => $other->id, 'name' => 'Potraviny', 'type' => 'expense', 'color' => '#e8544e', 'icon' => 'cart', 'position' => 1]);
+        $this->actingAs($other)->post('/transactions', [
+            'type' => 'expense', 'amount' => 6.31, 'account_id' => $otherAccount->id, 'category_id' => $otherCategory->id, 'date' => '2026-10-08', 'receipt_id' => $id,
+        ])->assertSessionHasErrors('receipt_id');
+
+        // príjem
+        $income = Category::create(['user_id' => $this->user->id, 'name' => 'Výplata', 'type' => 'income', 'color' => '#2ba35a', 'icon' => 'wallet', 'position' => 1]);
+        $this->storeTransaction(['type' => 'income', 'category_id' => $income->id, 'receipt_id' => $id])->assertSessionHasErrors('receipt_id');
+
+        $this->assertNull(Receipt::find($id)->transaction_id);
+        $this->assertSame(0, Transaction::count());
+    }
+
+    public function test_unreadable_draft_leaves_nothing_behind(): void
+    {
+        $this->fakeExtractor(new ReceiptExtractionException('Bloček sa nepodarilo prečítať, skús to znova.'));
+
+        $this->actingAs($this->user)
+            ->postJson('/receipts', ['file' => $this->pdf()])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['file' => 'Bloček sa nepodarilo prečítať, skús to znova.']);
+
+        $this->assertSame(0, Receipt::count());
+        $this->assertCount(0, Storage::disk('local')->allFiles());
+    }
+
+    public function test_abandoned_drafts_are_replaced_and_cleaned_up(): void
+    {
+        $this->fakeExtractor($this->billa());
+
+        // okno zavreté bez uloženia, potom ten istý bloček znova
+        $first = $this->actingAs($this->user)->postJson('/receipts', ['file' => $this->pdf()])->json('id');
+        $second = $this->actingAs($this->user)->postJson('/receipts', ['file' => $this->pdf()])->assertOk()->json('id');
+
+        $this->assertNull(Receipt::find($first));
+        $this->assertSame(1, Receipt::count());
+        $this->assertCount(1, Storage::disk('local')->allFiles());
+
+        // doklad, ktorý je už pri transakcii, sa ako nový nahrať nedá
+        $this->storeTransaction(['receipt_id' => $second]);
+        $this->actingAs($this->user)->postJson('/receipts', ['file' => $this->pdf()])->assertStatus(422)->assertJsonValidationErrors('file');
+
+        // starý rozpracovaný doklad zmizne pri ďalšom nahratí
+        $this->fakeExtractor($this->billa(['uid' => 'O-88888888888888888888888888888888']));
+        $stale = $this->actingAs($this->user)->postJson('/receipts', ['file' => $this->pdf()])->json('id');
+        Receipt::whereKey($stale)->update(['created_at' => now()->subDays(2)]);
+
+        $this->fakeExtractor($this->billa(['uid' => 'O-99999999999999999999999999999999']));
+        $this->actingAs($this->user)->postJson('/receipts', ['file' => $this->pdf()])->assertOk();
+
+        $this->assertNull(Receipt::find($stale));
+        $this->assertSame(2, Receipt::count()); // pripojený + práve nahratý
+        $this->assertCount(2, Storage::disk('local')->allFiles());
+
+        // rozpracovaný doklad vie zahodiť len vlastník
+        $draft = Receipt::whereNull('transaction_id')->first();
+        $this->actingAs(User::factory()->create())->deleteJson("/receipts/{$draft->id}/draft")->assertForbidden();
+        $this->actingAs($this->user)->deleteJson("/receipts/{$draft->id}/draft")->assertOk();
+        $this->assertNull($draft->fresh());
+    }
+
+    public function test_discarding_draft_never_deletes_attached_receipt(): void
+    {
+        $this->fakeExtractor($this->billa());
+        $id = $this->actingAs($this->user)->postJson('/receipts', ['file' => $this->pdf()])->json('id');
+        $this->storeTransaction(['receipt_id' => $id])->assertSessionHasNoErrors();
+
+        // okno novej transakcie sa po uložení zatvára a pošle „zahoď rozpracovaný doklad"
+        $this->actingAs($this->user)->deleteJson("/receipts/{$id}/draft")->assertOk();
+
+        $receipt = Receipt::find($id);
+        $this->assertNotNull($receipt);
+        $this->assertNotNull($receipt->transaction_id);
+        $this->assertCount(7, $receipt->items);
+        Storage::disk('local')->assertExists($receipt->file_path);
+    }
+
+    /** Nahrá doklad s danými položkami k novému výdavku z daného dňa. */
+    protected function receiptOn(string $date, string $merchant, array $items, array $txn = []): Transaction
+    {
+        static $n = 0;
+        $n++;
+        $total = round(array_sum(array_column($items, 'total')), 2);
+        $this->fakeExtractor($this->billa(['merchant' => $merchant, 'uid' => 'O-'.str_pad((string) $n, 32, 'A', STR_PAD_LEFT), 'total' => $total, 'items' => $items]));
+        $expense = $this->expense(array_merge(['amount' => $total, 'date' => $date], $txn));
+        $this->upload($expense)->assertSessionHasNoErrors();
+
+        return $expense;
+    }
+
+    /** @return array<string, mixed> */
+    protected function itemsPage(string $query = 'period=month&ref=2026-11'): array
+    {
+        return $this->actingAs($this->user)->get("/items?{$query}")->assertOk()->viewData('page')['props'];
+    }
+
+    public function test_items_page_groups_discounts_merchants_and_coverage(): void
+    {
+        $this->travelTo(CarbonImmutable::create(2026, 11, 20));
+
+        $this->receiptOn('2026-11-05', 'Billa', [
+            $this->item('TIGER', 'Tiger', 'energeticke_napoje', 0.99, ['unit_price' => 1.55, 'discount' => 0.56]),
+            $this->item('COLA', 'Cola', 'sladene_napoje', 1.89),
+            $this->item('ROZOK', 'Rožok', 'pecivo', 0.60, ['quantity' => 4, 'unit_price' => 0.15]),
+            $this->item('ZALOHA', 'Záloha', 'ine', 0.15, ['kind' => 'deposit']),
+        ]);
+        $this->receiptOn('2026-11-12', 'Lidl', [
+            $this->item('TIGER', 'Tiger', 'energeticke_napoje', 1.49),
+            $this->item('ZLAVA NAKUP', 'Zľava na nákup', 'ine', -0.50, ['kind' => 'discount']),
+        ]);
+        // minulý mesiac
+        $this->receiptOn('2026-10-10', 'Billa', [$this->item('COLA', 'Cola', 'sladene_napoje', 1.79)]);
+        // výdavok bez dokladu a presun do úspor (ten sa do pokrytia neráta)
+        $this->expense(['amount' => 20, 'date' => '2026-11-15']);
+        $savings = Category::create(['user_id' => $this->user->id, 'name' => 'Investície', 'type' => 'expense', 'color' => '#2ba35a', 'icon' => 'chart', 'position' => 2, 'is_savings' => true]);
+        $this->expense(['amount' => 500, 'date' => '2026-11-16', 'category_id' => $savings->id]);
+
+        $props = $this->itemsPage();
+
+        // skupiny: Nápoje (0,99 + 1,89 + 1,49) a Potraviny (0,60)
+        $groups = collect($props['groups']);
+        $this->assertSame(['Nápoje', 'Potraviny'], $groups->pluck('label')->all());
+        $drinks = $groups->firstWhere('label', 'Nápoje');
+        $this->assertEqualsWithDelta(4.37, $drinks['spent'], 0.001);
+        $this->assertEqualsWithDelta(1.79, $drinks['previous'], 0.001);
+        $this->assertSame(['energeticke_napoje', 'sladene_napoje'], collect($drinks['categories'])->pluck('key')->all());
+        $this->assertSame('Energetické a izotonické nápoje', $drinks['categories'][0]['label']);
+        $this->assertNotEmpty($drinks['color']);
+
+        // zľavy: 0,56 pri položke + 0,50 na celý nákup; v akcii bol Tiger za 0,99 z 4,97 € tovaru
+        $this->assertEqualsWithDelta(1.06, $props['totals']['discounts'], 0.001);
+        $this->assertEqualsWithDelta(19.9, $props['totals']['promoSharePct'], 0.05);
+        $this->assertEqualsWithDelta(4.47, $props['totals']['spent'], 0.001);
+        $this->assertEqualsWithDelta(0.15, $props['totals']['deposits'], 0.001);
+
+        // obchody
+        $this->assertSame(['Billa', 'Lidl'], collect($props['merchants'])->pluck('merchant')->all());
+        $this->assertEqualsWithDelta(3.48, $props['merchants'][0]['spent'], 0.001);
+        $this->assertSame(1, $props['merchants'][0]['receipts']);
+
+        // pokrytie: 3 nákupy v novembri, 2 s dokladom
+        $this->assertSame(['transactions' => 3, 'withReceipt' => 2], collect($props['coverage'])->only(['transactions', 'withReceipt'])->all());
+        $this->assertEqualsWithDelta(24.62, $props['coverage']['amount'], 0.001);
+        $this->assertEqualsWithDelta(4.62, $props['coverage']['amountWithReceipt'], 0.001);
+
+        // mesiace: 12 stĺpcov končiacich novembrom, november zvýraznený
+        $this->assertCount(12, $props['monthly']);
+        $this->assertSame('2026-11', $props['monthly'][11]['month']);
+        $this->assertTrue($props['monthly'][11]['current']);
+        $this->assertFalse($props['monthly'][10]['current']);
+        $this->assertEqualsWithDelta(1.79, $props['monthly'][10]['spent'], 0.001);
+        $this->assertEqualsWithDelta(4.47, $props['monthly'][11]['spent'], 0.001);
+
+        // položky nesú priemernú cenu a zľavu
+        $tiger = collect($props['items'])->firstWhere('name', 'Tiger');
+        $this->assertEqualsWithDelta(1.24, $tiger['averagePrice'], 0.001);
+        $this->assertEqualsWithDelta(0.56, $tiger['discount'], 0.001);
+        $this->assertSame(2, $tiger['purchases']);
+    }
+
+    public function test_price_changes_new_and_stopped_items(): void
+    {
+        $this->travelTo(CarbonImmutable::create(2026, 11, 20));
+
+        // mlieko zdraželo z 1,00 na 1,20; rožok zlacnel; chlieb kúpený raz sa neporovnáva
+        $this->receiptOn('2026-06-01', 'Billa', [
+            $this->item('MLIEKO', 'Mlieko', 'mlieko', 1.00),
+            $this->item('ROZOK', 'Rožok', 'pecivo', 0.20),
+        ]);
+        $this->receiptOn('2026-11-10', 'Billa', [
+            $this->item('MLIEKO', 'Mlieko', 'mlieko', 1.20),
+            $this->item('ROZOK', 'Rožok', 'pecivo', 0.18),
+            $this->item('CHLIEB', 'Chlieb', 'pecivo', 2.00),
+        ]);
+        // káva: tri nákupy po týždni, posledný v lete — prestal som ju kupovať
+        foreach (['2026-06-01', '2026-06-08', '2026-06-15'] as $date) {
+            $this->receiptOn($date, 'Lidl', [$this->item('KAVA', 'Káva', 'kava', 5.00)]);
+        }
+
+        $props = $this->itemsPage();
+
+        $prices = collect($props['prices']['items'])->keyBy('name');
+        $this->assertSame(['Mlieko', 'Rožok'], $prices->keys()->sort()->values()->all());
+        $this->assertEqualsWithDelta(20.0, $prices['Mlieko']['changePct'], 0.001);
+        $this->assertEqualsWithDelta(-10.0, $prices['Rožok']['changePct'], 0.001);
+        $this->assertSame('2026-06-01', $prices['Mlieko']['firstDate']);
+        // košík váži kúpeným množstvom a ráta aj kávu (3 ks), ktorej cena sa nezmenila:
+        // (2×1,20 + 2×0,18 + 3×5) / (2×1,00 + 2×0,20 + 3×5) − 1 = 2,1 %
+        $this->assertEqualsWithDelta(2.1, $props['prices']['basketChangePct'], 0.001);
+        $this->assertSame(3, $props['prices']['compared']);
+
+        // nové v novembri: len chlieb
+        $this->assertSame(['Chlieb'], collect($props['fresh'])->pluck('name')->all());
+
+        // prestal kupovať: káva
+        $this->assertSame(['Káva'], collect($props['stopped'])->pluck('name')->all());
+        $this->assertSame(3, $props['stopped'][0]['purchases']);
+        $this->assertEqualsWithDelta(7.0, $props['stopped'][0]['intervalDays'], 0.001);
+    }
+
+    public function test_price_change_is_measured_within_the_same_store(): void
+    {
+        $this->travelTo(CarbonImmutable::create(2026, 11, 20));
+
+        // Mlieko: v Bille zdraželo z 1,00 na 1,10, v Lidli stojí stále 0,80.
+        // Posledný nákup je v lacnejšom Lidli — zlacnenie to nie je.
+        $this->receiptOn('2026-06-01', 'Billa', [$this->item('MLIEKO', 'Mlieko', 'mlieko', 1.00)]);
+        $this->receiptOn('2026-06-10', 'Lidl', [$this->item('MLIEKO', 'Mlieko', 'mlieko', 0.80)]);
+        $this->receiptOn('2026-10-01', 'Billa', [$this->item('MLIEKO', 'Mlieko', 'mlieko', 1.10)]);
+        $this->receiptOn('2026-11-10', 'Lidl', [$this->item('MLIEKO', 'Mlieko', 'mlieko', 0.80)]);
+        // Chlieb: raz v Bille, raz v Lidli — v žiadnom obchode sa nedá porovnať
+        $this->receiptOn('2026-06-02', 'Billa', [$this->item('CHLIEB', 'Chlieb', 'pecivo', 2.00)]);
+        $this->receiptOn('2026-11-11', 'Lidl', [$this->item('CHLIEB', 'Chlieb', 'pecivo', 1.50)]);
+
+        $props = $this->itemsPage();
+
+        $prices = collect($props['prices']['items'])->keyBy('name');
+        $this->assertSame(['Mlieko'], $prices->keys()->all());
+        // (1,10 + 0,80) / (1,00 + 0,80) − 1 = 5,6 % — obe predajne majú rovnakú váhu (po 2 ks)
+        $this->assertEqualsWithDelta(5.6, $prices['Mlieko']['changePct'], 0.001);
+        $this->assertSame(1, $prices['Mlieko']['otherMerchants']);
+        $this->assertSame(1, $props['prices']['compared']);
+        $this->assertEqualsWithDelta(5.6, $props['prices']['basketChangePct'], 0.001);
+
+        $detail = $this->actingAs($this->user)->getJson('/items/detail?name=Mlieko')->json();
+        $this->assertEqualsWithDelta(5.6, $detail['priceChangePct'], 0.001);
+        $byStore = collect($detail['merchants'])->keyBy('merchant');
+        $this->assertEqualsWithDelta(10.0, $byStore['Billa']['changePct'], 0.001);
+        $this->assertEqualsWithDelta(0.0, $byStore['Lidl']['changePct'], 0.001);
+        $this->assertSame('Lidl', $detail['prices'][1]['merchant']);
+
+        // chlieb sa porovnať nedá
+        $bread = $this->actingAs($this->user)->getJson('/items/detail?name=Chlieb')->json();
+        $this->assertNull($bread['priceChangePct']);
+        $this->assertNull($bread['merchants'][0]['changePct']);
+    }
+
+    public function test_first_period_with_receipts_marks_nothing_as_new(): void
+    {
+        $this->travelTo(CarbonImmutable::create(2026, 11, 20));
+        $this->receiptOn('2026-11-10', 'Billa', [$this->item('CHLIEB', 'Chlieb', 'pecivo', 2.00)]);
+
+        $props = $this->itemsPage();
+
+        $this->assertSame([], $props['fresh']);
+        $this->assertNull($props['prices']['basketChangePct']);
+    }
+
+    public function test_item_detail_shows_history_prices_and_yearly_estimate(): void
+    {
+        $this->travelTo(CarbonImmutable::create(2026, 11, 20));
+
+        $this->receiptOn('2026-10-01', 'Billa', [$this->item('TIGER', 'Tiger', 'energeticke_napoje', 1.55)]);
+        $this->receiptOn('2026-10-11', 'Lidl', [$this->item('TIGER 0,5', 'Tiger', 'energeticke_napoje', 2.58, ['quantity' => 2, 'unit_price' => 1.29])]);
+        $returned = $this->receiptOn('2026-10-21', 'Billa', [$this->item('TIGER', 'Tiger', 'energeticke_napoje', 0.99, ['unit_price' => 1.55, 'discount' => 0.56])]);
+        $this->receiptOn('2026-10-31', 'Billa', [$this->item('TIGER', 'Tiger', 'energeticke_napoje', 1.65)]);
+
+        $detail = $this->actingAs($this->user)->getJson('/items/detail?name=Tiger')->assertOk()->json();
+
+        $this->assertSame('Energetické a izotonické nápoje', $detail['categoryLabel']);
+        $this->assertSame(4, $detail['purchases']);
+        $this->assertEqualsWithDelta(5, $detail['quantity'], 0.001);
+        $this->assertEqualsWithDelta(6.77, $detail['spent'], 0.001);
+        $this->assertEqualsWithDelta(10.0, $detail['intervalDays'], 0.001);
+        // 6,77 € za 30 dní rozpätia + 10 dní na posledný nákup → ×365/40
+        $this->assertEqualsWithDelta(61.78, $detail['yearly'], 0.01);
+        $this->assertSame(['2026-10-31', '2026-10-21', '2026-10-11', '2026-10-01'], array_column($detail['history'], 'date'));
+        $this->assertSame([1.55, 1.29, 1.55, 1.65], array_map('floatval', array_column($detail['prices'], 'value')));
+        $this->assertEqualsWithDelta(0.99, $detail['prices'][2]['paid'], 0.001);
+        // obchody od najlacnejšieho
+        $this->assertSame(['Lidl', 'Billa'], array_column($detail['merchants'], 'merchant'));
+        $this->assertEqualsWithDelta(1.29, $detail['merchants'][0]['averagePrice'], 0.001);
+        $this->assertEqualsWithDelta(0.99, $detail['merchants'][1]['lowestPrice'], 0.001);
+        $this->assertCount(12, $detail['monthly']);
+
+        // vrátený kus sa z čísel odráta, v histórii ostane
+        $item = $returned->receipt->items->first();
+        $this->actingAs($this->user)->patch("/receipt-items/{$item->id}/returned", ['returned_quantity' => 1]);
+        $detail = $this->actingAs($this->user)->getJson('/items/detail?name=Tiger')->json();
+        $this->assertSame(3, $detail['purchases']);
+        $this->assertCount(4, $detail['history']);
+        $this->assertEqualsWithDelta(5.78, $detail['spent'], 0.001);
+
+        // cudzí používateľ ani neexistujúca položka nič nevidia
+        $this->actingAs(User::factory()->create())->getJson('/items/detail?name=Tiger')->assertNotFound();
+        $this->actingAs($this->user)->getJson('/items/detail?name=Neexistuje')->assertNotFound();
+        $this->actingAs($this->user)->getJson('/items/detail')->assertStatus(422);
+    }
 }

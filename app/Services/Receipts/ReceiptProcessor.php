@@ -55,7 +55,10 @@ class ReceiptProcessor
 
         if ($uid !== null) {
             $existing = Receipt::where('user_id', $receipt->user_id)->where('uid', $uid)->whereKeyNot($receipt->id)->first();
-            if ($existing) {
+            // ten istý doklad nahratý kedysi v okne novej transakcie, ktorá sa neuložila — ustúpi
+            if ($existing && $existing->transaction_id === null) {
+                $existing->delete();
+            } elseif ($existing) {
                 throw new DuplicateReceiptException($existing);
             }
         }

@@ -3,7 +3,7 @@ import CategorySelect from '@/components/gros/CategorySelect.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { useForm } from '@inertiajs/vue3';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 interface AccountOption {
     id: number;
@@ -31,7 +31,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { primary, primarySoft, categoryById, catName, catColor, catGlyph, hexToRgba, events, eventById, eventOn } = useGros();
+const { primary, primarySoft, categoryById, catName, catColor, catGlyph, hexToRgba, events, eventById, eventOn, eur } = useGros();
 
 const editing = computed(() => !!props.transaction);
 // Spárované vrátenie: typ ani kategória sa meniť nedajú — patrí k svojmu nákupu
@@ -51,6 +51,7 @@ const form = useForm<{
     note: string;
     excluded_from_analytics: boolean;
     exclusion_reason: string;
+    receipt_id: number | null;
 }>({
     type: (props.transaction?.type as 'income' | 'expense' | 'transfer') ?? 'expense',
     category_id: props.transaction?.category_id ?? null,
@@ -62,7 +63,93 @@ const form = useForm<{
     note: props.transaction?.note ?? '',
     excluded_from_analytics: props.transaction?.excluded_from_analytics ?? false,
     exclusion_reason: props.transaction?.exclusion_reason ?? '',
+    receipt_id: null,
 });
+
+// ── Doklad (bloček / faktúra) nahratý ešte pred uložením transakcie ─────
+// Server ho prečíta hneď a vráti sumu, dátum a obchod; k transakcii sa
+// pripojí až pri uložení (receipt_id). Len pri novom výdavku.
+interface ReceiptDraft {
+    id: number;
+    status: 'ok' | 'mismatch';
+    merchant: string | null;
+    total: number | null;
+    date: string | null;
+    items_count: number;
+}
+const receipt = ref<ReceiptDraft | null>(null);
+const receiptBusy = ref(false);
+const receiptError = ref('');
+const receiptInput = ref<HTMLInputElement | null>(null);
+
+const csrfToken = () => document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
+
+async function onReceiptFile(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    receiptBusy.value = true;
+    receiptError.value = '';
+
+    const body = new FormData();
+    body.append('file', file);
+
+    try {
+        const r = await fetch('/receipts', {
+            method: 'POST',
+            body,
+            headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrfToken(), 'X-Requested-With': 'XMLHttpRequest' },
+            credentials: 'same-origin',
+        });
+
+        if (r.ok) {
+            discardReceipt();
+            const draft = (await r.json()) as ReceiptDraft;
+            receipt.value = draft;
+            form.receipt_id = draft.id;
+            if (draft.total !== null) form.amount = draft.total.toFixed(2).replace('.', ',');
+            if (draft.date) form.date = draft.date;
+            // poznámku neprepisuje — obchod doplní len do prázdnej
+            if (!form.note.trim() && draft.merchant) form.note = draft.merchant;
+        } else if (r.status === 422) {
+            const errors = (await r.json()).errors as Record<string, string[]> | undefined;
+            receiptError.value = errors?.file?.[0] ?? 'Doklad sa nepodarilo prečítať.';
+        } else if (r.status === 419) {
+            receiptError.value = 'Platnosť stránky vypršala — obnov ju a skús to znova.';
+        } else if (r.status === 413) {
+            receiptError.value = 'Súbor je príliš veľký.';
+        } else {
+            receiptError.value = 'Doklad sa nepodarilo nahrať, skús to znova.';
+        }
+    } catch {
+        receiptError.value = 'Doklad sa nepodarilo nahrať, skontroluj pripojenie.';
+    } finally {
+        receiptBusy.value = false;
+    }
+}
+
+/** Zahodí nahratý doklad (aj na serveri) — transakcia sa uloží bez neho. */
+function discardReceipt() {
+    const id = receipt.value?.id;
+    receipt.value = null;
+    form.receipt_id = null;
+    if (!id) return;
+    // odpoveď nás nezaujíma; keepalive, lebo sa volá aj pri zatváraní okna
+    // Server zmaže len doklad bez transakcie: po úspešnom uložení sa okno odpojí skôr,
+    // než sem stihne prísť onSuccess, a pripojený doklad sa zmazať nesmie.
+    void fetch(`/receipts/${id}/draft`, {
+        method: 'DELETE',
+        headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrfToken(), 'X-Requested-With': 'XMLHttpRequest' },
+        credentials: 'same-origin',
+        redirect: 'manual',
+        keepalive: true,
+    }).catch(() => {});
+}
+
+// okno zavreté bez uloženia — doklad by inak ostal visieť bez transakcie
+onBeforeUnmount(discardReceipt);
 
 const reasonInput = ref<HTMLInputElement | null>(null);
 
@@ -140,6 +227,8 @@ watch(
     () => form.type,
     (t) => {
         if (t !== 'expense') form.event_id = null;
+        // doklad patrí len k výdavku
+        if (t !== 'expense') discardReceipt();
         if (t === 'transfer') {
             if (!form.to_account_id || form.to_account_id === form.account_id) {
                 form.to_account_id = props.accounts.find((a) => a.id !== form.account_id)?.id ?? null;
@@ -200,6 +289,9 @@ function submit(andAnother = false) {
             preserveScroll: true,
             preserveState: andAnother ? true : undefined,
             onSuccess: () => {
+                // doklad je už pripojený k uloženej transakcii — nezahadzovať
+                receipt.value = null;
+                form.receipt_id = null;
                 if (andAnother && !editing.value) {
                     // ponechá typ, kategóriu, účet, dátum aj udalosť — vyčistí len sumu, poznámku a vylúčenie
                     form.amount = '';
@@ -240,6 +332,106 @@ function destroy() {
             "
         >
             Vrátenie peňazí spárované s nákupom. Znižuje ten nákup v analýzach — ako príjem sa neráta. Rozpárovať sa dá v okne vrátení pri nákupe.
+        </div>
+
+        <!-- Doklad: suma a dátum sa vyplnia z neho -->
+        <div v-if="!editing && form.type === 'expense'" style="margin-bottom: 18px">
+            <input
+                ref="receiptInput"
+                type="file"
+                accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"
+                style="display: none"
+                @change="onReceiptFile"
+            />
+
+            <div
+                v-if="receiptBusy"
+                style="
+                    padding: 14px;
+                    border-radius: 14px;
+                    background: #faf9f5;
+                    border: 1.5px solid #eceae2;
+                    text-align: center;
+                    font-size: 13.5px;
+                    font-weight: 700;
+                    color: #61637a;
+                "
+            >
+                Čítam doklad… môže to trvať pár sekúnd.
+            </div>
+
+            <div
+                v-else-if="receipt"
+                style="
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    padding: 12px 14px;
+                    border-radius: 14px;
+                    background: #eefaf1;
+                    border: 1.5px solid #cfeeda;
+                "
+            >
+                <div style="flex: 1; min-width: 0">
+                    <div style="font-size: 13.5px; font-weight: 800; color: #1f7a43">
+                        ✓ {{ receipt.merchant || 'Doklad' }}<template v-if="receipt.total !== null"> · {{ eur(receipt.total) }}</template>
+                    </div>
+                    <div style="font-size: 11.5px; font-weight: 600; color: #5b8f6f; margin-top: 2px">
+                        {{ receipt.items_count }} {{ receipt.items_count === 1 ? 'položka' : receipt.items_count < 5 ? 'položky' : 'položiek' }} ·
+                        priloží sa k transakcii<template v-if="receipt.status === 'mismatch'">
+                            · súčet položiek nesedí, skontroluj ho po uložení</template
+                        >
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    style="padding: 6px 10px; border-radius: 9px; background: #fff; color: #61637a; font-size: 12px; font-weight: 700; flex-shrink: 0"
+                    title="Zahodiť doklad — transakcia sa uloží bez neho"
+                    @click="discardReceipt"
+                >
+                    Odstrániť
+                </button>
+            </div>
+
+            <button
+                v-else
+                type="button"
+                style="
+                    width: 100%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 9px;
+                    padding: 13px;
+                    border-radius: 14px;
+                    background: #faf9f5;
+                    border: 1.5px dashed #d7d4c8;
+                    font-size: 13.5px;
+                    font-weight: 700;
+                    color: #61637a;
+                "
+                title="Suma, dátum a obchod sa vyplnia z dokladu"
+                @click="receiptInput?.click()"
+            >
+                <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                >
+                    <path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z" />
+                    <path d="M9 9h6M9 13h6" />
+                </svg>
+                Nahrať bloček alebo faktúru
+            </button>
+
+            <div v-if="receiptError || form.errors.receipt_id" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 7px">
+                {{ receiptError || form.errors.receipt_id }}
+            </div>
         </div>
 
         <label class="gros-label">Suma</label>
