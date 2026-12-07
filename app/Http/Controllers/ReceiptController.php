@@ -60,7 +60,7 @@ class ReceiptController extends Controller
      * a vráti sumu, dátum a obchod na predvyplnenie formulára. K transakcii sa
      * pripojí pri jej uložení (TransactionController@store, pole receipt_id).
      */
-    public function draft(Request $request, ReceiptProcessor $processor, ReceiptImage $images): JsonResponse
+    public function draft(Request $request, ReceiptProcessor $processor, ReceiptImage $images, ItemCategories $categories): JsonResponse
     {
         $user = $request->user();
 
@@ -99,7 +99,24 @@ class ReceiptController extends Controller
             'total' => $receipt->total === null ? null : (float) $receipt->total,
             'date' => $receipt->issued_at?->toDateString(),
             'items_count' => $receipt->items->count(),
+            // na kontrolu ešte pred uložením transakcie; upraviť sa dajú až potom
+            'items' => $this->draftItems($receipt, $categories->labels($user->id)),
         ]);
+    }
+
+    /**
+     * @param  array<string, string>  $labels
+     * @return list<array<string, mixed>>
+     */
+    protected function draftItems(Receipt $receipt, array $labels): array
+    {
+        return $receipt->items->map(fn (ReceiptItem $i) => [
+            'name' => $i->name,
+            'kind' => $i->kind,
+            'category' => $labels[$i->category] ?? $i->category,
+            'quantity' => (float) $i->quantity,
+            'total' => (float) $i->total,
+        ])->values()->all();
     }
 
     /**

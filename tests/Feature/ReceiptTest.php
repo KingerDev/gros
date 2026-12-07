@@ -746,6 +746,10 @@ class ReceiptTest extends TestCase
             ->postJson('/receipts', ['file' => $this->pdf()])
             ->assertOk()
             ->assertJson(['merchant' => 'Billa', 'total' => 6.31, 'date' => '2026-10-08', 'items_count' => 7, 'status' => 'ok'])
+            ->assertJsonCount(7, 'items')
+            ->assertJsonPath('items.0.name', 'Tiger Speed')
+            ->assertJsonPath('items.0.category', 'Sladené nápoje a limonády')
+            ->assertJsonPath('items.1.kind', 'deposit')
             ->json();
 
         $receipt = Receipt::find($draft['id']);

@@ -76,8 +76,11 @@ interface ReceiptDraft {
     total: number | null;
     date: string | null;
     items_count: number;
+    items?: { name: string; kind: 'item' | 'deposit' | 'discount'; category: string; quantity: number; total: number }[];
 }
 const receipt = ref<ReceiptDraft | null>(null);
+const showReceiptItems = ref(false);
+const qty = (n: number) => String(Math.round(n * 1000) / 1000).replace('.', ',');
 const receiptBusy = ref(false);
 const receiptError = ref('');
 const receiptInput = ref<HTMLInputElement | null>(null);
@@ -134,6 +137,7 @@ async function onReceiptFile(e: Event) {
 function discardReceipt() {
     const id = receipt.value?.id;
     receipt.value = null;
+    showReceiptItems.value = false;
     form.receipt_id = null;
     if (!id) return;
     // odpoveď nás nezaujíma; keepalive, lebo sa volá aj pri zatváraní okna
@@ -360,37 +364,72 @@ function destroy() {
                 Čítam doklad… môže to trvať pár sekúnd.
             </div>
 
-            <div
-                v-else-if="receipt"
-                style="
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    padding: 12px 14px;
-                    border-radius: 14px;
-                    background: #eefaf1;
-                    border: 1.5px solid #cfeeda;
-                "
-            >
-                <div style="flex: 1; min-width: 0">
-                    <div style="font-size: 13.5px; font-weight: 800; color: #1f7a43">
-                        ✓ {{ receipt.merchant || 'Doklad' }}<template v-if="receipt.total !== null"> · {{ eur(receipt.total) }}</template>
+            <div v-else-if="receipt" style="padding: 12px 14px; border-radius: 14px; background: #eefaf1; border: 1.5px solid #cfeeda">
+                <div style="display: flex; align-items: center; gap: 10px">
+                    <div style="flex: 1; min-width: 0">
+                        <div style="font-size: 13.5px; font-weight: 800; color: #1f7a43">
+                            ✓ {{ receipt.merchant || 'Doklad' }}<template v-if="receipt.total !== null"> · {{ eur(receipt.total) }}</template>
+                        </div>
+                        <div style="font-size: 11.5px; font-weight: 600; color: #5b8f6f; margin-top: 2px">
+                            <button
+                                v-if="receipt.items?.length"
+                                type="button"
+                                style="font: inherit; color: #1f7a43; font-weight: 800; text-decoration: underline; padding: 0"
+                                @click="showReceiptItems = !showReceiptItems"
+                            >
+                                {{ receipt.items_count }}
+                                {{ receipt.items_count === 1 ? 'položka' : receipt.items_count < 5 ? 'položky' : 'položiek' }}
+                                {{ showReceiptItems ? '▴' : '▾' }}
+                            </button>
+                            <template v-else>
+                                {{ receipt.items_count }}
+                                {{ receipt.items_count === 1 ? 'položka' : receipt.items_count < 5 ? 'položky' : 'položiek' }}
+                            </template>
+                            · priloží sa k transakcii<template v-if="receipt.status === 'mismatch'">
+                                · súčet položiek nesedí, skontroluj ho po uložení</template
+                            >
+                        </div>
                     </div>
-                    <div style="font-size: 11.5px; font-weight: 600; color: #5b8f6f; margin-top: 2px">
-                        {{ receipt.items_count }} {{ receipt.items_count === 1 ? 'položka' : receipt.items_count < 5 ? 'položky' : 'položiek' }} ·
-                        priloží sa k transakcii<template v-if="receipt.status === 'mismatch'">
-                            · súčet položiek nesedí, skontroluj ho po uložení</template
-                        >
+                    <button
+                        type="button"
+                        style="
+                            padding: 6px 10px;
+                            border-radius: 9px;
+                            background: #fff;
+                            color: #61637a;
+                            font-size: 12px;
+                            font-weight: 700;
+                            flex-shrink: 0;
+                        "
+                        title="Zahodiť doklad — transakcia sa uloží bez neho"
+                        @click="discardReceipt"
+                    >
+                        Odstrániť
+                    </button>
+                </div>
+                <div
+                    v-if="showReceiptItems && receipt.items?.length"
+                    style="margin-top: 10px; padding-top: 8px; border-top: 1px solid #cfeeda; max-height: 220px; overflow-y: auto"
+                >
+                    <div
+                        v-for="(it, i) in receipt.items"
+                        :key="i"
+                        style="display: flex; align-items: baseline; gap: 10px; padding: 5px 0; font-size: 12.5px"
+                    >
+                        <div style="flex: 1; min-width: 0">
+                            <div style="font-weight: 700; color: #20212e">
+                                {{ it.name }}<span v-if="it.quantity !== 1" style="color: #7d8a82; font-weight: 600"> · {{ qty(it.quantity) }}×</span>
+                            </div>
+                            <div style="font-size: 11px; font-weight: 600; color: #7d8a82">
+                                {{ it.kind === 'deposit' ? 'Záloha' : it.kind === 'discount' ? 'Zľava' : it.category }}
+                            </div>
+                        </div>
+                        <div style="font-weight: 700; color: #20212e; white-space: nowrap">{{ eur(it.total) }}</div>
+                    </div>
+                    <div style="font-size: 11px; font-weight: 600; color: #7d8a82; margin-top: 6px">
+                        Názvy a kategórie upravíš po uložení cez ikonu bločku pri transakcii.
                     </div>
                 </div>
-                <button
-                    type="button"
-                    style="padding: 6px 10px; border-radius: 9px; background: #fff; color: #61637a; font-size: 12px; font-weight: 700; flex-shrink: 0"
-                    title="Zahodiť doklad — transakcia sa uloží bez neho"
-                    @click="discardReceipt"
-                >
-                    Odstrániť
-                </button>
             </div>
 
             <button
