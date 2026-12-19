@@ -16,6 +16,7 @@ import {
     Scale,
     Settings,
     ShieldCheck,
+    Sparkles,
     TrendingUp,
     Wallet,
 } from 'lucide-vue-next';
@@ -34,6 +35,7 @@ const nav = [
     { label: 'Účty', href: '/accounts', icon: Wallet },
     { label: 'Transakcie', href: '/transactions', icon: ArrowRightLeft },
     { label: 'Položky', href: '/items', icon: ReceiptText },
+    { label: 'Asistent', href: '/assistant', icon: Sparkles },
     { label: 'Udalosti', href: '/events', icon: Plane },
     { label: 'Investície', href: '/investments', icon: TrendingUp },
     { label: 'Oplatí sa?', href: '/purchase', icon: Scale },

@@ -178,7 +178,7 @@ class ReceiptItemAnalytics
      *
      * @return Collection<int, array<string, mixed>>
      */
-    protected function rows(User $user): Collection
+    public function rows(User $user): Collection
     {
         return DB::table('receipt_items')
             ->join('receipts', 'receipts.id', '=', 'receipt_items.receipt_id')

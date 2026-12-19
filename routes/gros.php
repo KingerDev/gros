@@ -8,6 +8,7 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AnalyticsController;
+use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DashboardController;
@@ -44,6 +45,9 @@ Route::patch('transactions/{transaction}/refund-link', [TransactionController::c
 Route::delete('transactions/{transaction}', [TransactionController::class, 'destroy'])->name('transactions.destroy');
 
 // Bločky k výdavkom a položky z nich
+Route::get('assistant', [AssistantController::class, 'index'])->name('assistant.index');
+Route::post('assistant/ask', [AssistantController::class, 'ask'])->middleware('throttle:12,1')->name('assistant.ask');
+
 Route::get('items', [ReceiptController::class, 'index'])->name('items.index');
 Route::get('items/detail', [ReceiptController::class, 'itemDetail'])->name('items.detail');
 Route::post('receipts', [ReceiptController::class, 'draft'])->middleware('throttle:20,1')->name('receipts.draft');

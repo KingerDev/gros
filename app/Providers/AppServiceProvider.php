@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Services\Assistant\AssistantClient;
+use App\Services\Assistant\ClaudeAssistantClient;
 use App\Services\Receipts\ClaudeReceiptExtractor;
 use App\Services\Receipts\ReceiptExtractor;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -17,6 +19,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(ReceiptExtractor::class, ClaudeReceiptExtractor::class);
+        $this->app->bind(AssistantClient::class, ClaudeAssistantClient::class);
     }
 
     /**
