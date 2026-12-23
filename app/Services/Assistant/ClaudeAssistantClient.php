@@ -21,14 +21,18 @@ class ClaudeAssistantClient implements AssistantClient
         $client = new Client(apiKey: $key, requestOptions: ['timeout' => 90.0, 'maxRetries' => 1]);
 
         try {
-            $message = $client->messages->create(
-                model: config('assistant.model'),
-                maxTokens: 8000,
-                system: $system,
-                messages: $messages,
-                tools: $tools,
-                thinking: ['type' => 'adaptive'],
-            );
+            $args = [
+                'model' => config('assistant.model'),
+                'maxTokens' => 8000,
+                'system' => $system,
+                'messages' => $messages,
+                'thinking' => ['type' => 'adaptive'],
+            ];
+            // komentár k Wrapped volá model bez nástrojov — prázdny zoznam sa vôbec neposiela
+            if ($tools) {
+                $args['tools'] = $tools;
+            }
+            $message = $client->messages->create(...$args);
         } catch (AuthenticationException $e) {
             Log::error('Asistent: neplatný kľúč k Anthropic API', ['error' => $e->getMessage()]);
 

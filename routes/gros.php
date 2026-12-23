@@ -22,6 +22,7 @@ use App\Http\Controllers\ReserveController;
 use App\Http\Controllers\RetirementController;
 use App\Http\Controllers\SubscriptionController;
 use App\Http\Controllers\TransactionController;
+use App\Http\Controllers\WrappedController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('dashboard', DashboardController::class)->name('dashboard');
@@ -127,6 +128,13 @@ Route::redirect('yoy', '/analytics#po-rokoch');
 // Analýzy
 Route::get('analytics', [AnalyticsController::class, 'index'])->name('analytics.index');
 Route::get('analytics/category', [AnalyticsController::class, 'category'])->name('analytics.category');
+
+// Wrapped — ročné zhrnutie
+Route::get('wrapped', [WrappedController::class, 'index'])->name('wrapped.index');
+Route::post('wrapped/{year}/seen', [WrappedController::class, 'seen'])->whereNumber('year')->name('wrapped.seen');
+Route::post('wrapped/{year}/finalize', [WrappedController::class, 'finalize'])->whereNumber('year')->middleware('throttle:6,1')->name('wrapped.finalize');
+Route::delete('wrapped/{year}/finalize', [WrappedController::class, 'reopen'])->whereNumber('year')->name('wrapped.reopen');
+Route::post('wrapped/{year}/comment', [WrappedController::class, 'comment'])->whereNumber('year')->middleware('throttle:6,1')->name('wrapped.comment');
 
 // Kategórie (správa)
 Route::get('categories', [CategoryController::class, 'index'])->name('categories.index');

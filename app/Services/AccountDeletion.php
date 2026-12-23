@@ -54,6 +54,7 @@ class AccountDeletion
             DB::table('accounts')->where('user_id', $id)->delete();
 
             DB::table('push_tokens')->where('user_id', $id)->delete();
+            DB::table('wrapped_years')->where('user_id', $id)->delete();
             $user->tokens()->delete();
             DB::table('sessions')->where('user_id', $id)->delete();
             DB::table('password_reset_tokens')->where('email', $user->email)->delete();

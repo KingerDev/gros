@@ -6,6 +6,7 @@ import {
     ArrowRightLeft,
     CalendarClock,
     ChartColumnBig,
+    Gift,
     Landmark,
     LayoutGrid,
     LogOut,
@@ -32,6 +33,7 @@ const isDesktop = useMediaQuery('(min-width: 860px)');
 const nav = [
     { label: 'Prehľad', href: '/dashboard', icon: LayoutGrid },
     { label: 'Analýzy', href: '/analytics', icon: ChartColumnBig },
+    { label: 'Wrapped', href: '/wrapped', icon: Gift },
     { label: 'Účty', href: '/accounts', icon: Wallet },
     { label: 'Transakcie', href: '/transactions', icon: ArrowRightLeft },
     { label: 'Položky', href: '/items', icon: ReceiptText },
