@@ -63,14 +63,64 @@ export interface WrappedData {
         gainPct: number | null;
         best: { ticker: string; name: string; color: string; gain: number; pct: number | null } | null;
     } | null;
-    netWorth: { start: number | null; end: number; change: number | null; debtRepaid: number; debtEnd: number } | null;
+    netWorth: { start: number | null; end: number; change: number | null; debtRepaid: number; debtEnd: number; newDebt: number } | null;
     goals: string[];
+    resolutions?: WrappedResolution[];
     persona: { key: string; title: string; emoji: string; reason: string };
+}
+
+export type ResolutionStatus = 'done' | 'on_track' | 'behind' | 'failed' | 'unknown';
+
+/** Ročný cieľ a jeho plnenie (WrappedResolutions::evaluate). */
+export interface WrappedResolution {
+    id: number;
+    type: string;
+    label: string;
+    unit: string;
+    dir: 'min' | 'max';
+    target: number;
+    actual: number | null;
+    expected: number;
+    pct: number | null;
+    status: ResolutionStatus;
+    reason: string | null;
+}
+
+export type AnalysisChart = 'none' | 'months' | 'categories' | 'history' | 'weekday';
+
+export interface AnalysisGoal {
+    type: string;
+    target: number;
+    categoryId: number | null;
+    label: string;
+    reason: string;
+}
+
+export interface WrappedAnalysis {
+    headline: string;
+    summary: string;
+    sections: { title: string; body: string; tone: 'good' | 'warn' | 'neutral'; chart: AnalysisChart }[];
+    recommendations: { title: string; body: string; impact: string }[];
+    goals: AnalysisGoal[];
+    resolutionsReview: string;
+    model?: string;
+    generatedAt?: string;
+}
+
+export interface NextResolution {
+    id: number;
+    type: string;
+    target: number;
+    label: string;
+    reason: string | null;
 }
 
 export interface WrappedPayload {
     data: WrappedData;
     comment: string | null;
+    analysis: WrappedAnalysis | null;
+    analysisStatus: 'pending' | 'done' | 'failed' | null;
+    analysisError: string | null;
     final: boolean;
     finalizedAt: string | null;
     seen: boolean;
@@ -87,6 +137,34 @@ export interface WrappedHistoryRow {
     invested: number;
     netWorthEnd: number | null;
     persona: string | null;
+}
+
+/** Typy ročných cieľov — zrkadlo WrappedResolutions::TYPES. */
+export const GOAL_TYPES: Record<string, { label: string; unit: string; dir: 'min' | 'max' }> = {
+    savings_rate_min: { label: 'Miera úspor aspoň', unit: '%', dir: 'min' },
+    expense_max: { label: 'Výdavky za rok najviac', unit: '€', dir: 'max' },
+    category_max: { label: 'Za kategóriu najviac', unit: '€', dir: 'max' },
+    income_min: { label: 'Príjmy za rok aspoň', unit: '€', dir: 'min' },
+    invest_min: { label: 'Investovať aspoň', unit: '€', dir: 'min' },
+    no_spend_days_min: { label: 'Dní bez míňania aspoň', unit: 'dní', dir: 'min' },
+    net_worth_min: { label: 'Čisté imanie na konci roka aspoň', unit: '€', dir: 'min' },
+    debt_repaid_min: { label: 'Splatiť dlh aspoň', unit: '€', dir: 'min' },
+};
+
+export const RESOLUTION_STATUS: Record<ResolutionStatus, { label: string; color: string; bg: string }> = {
+    done: { label: 'Splnené', color: '#1e8449', bg: '#e6f7ec' },
+    on_track: { label: 'Na dobrej ceste', color: '#1f6fb2', bg: '#e6f0fb' },
+    behind: { label: 'Zaostáva', color: '#b46b00', bg: '#fff4e0' },
+    failed: { label: 'Nesplnené', color: '#c0392b', bg: '#fdeaea' },
+    unknown: { label: 'Bez dát', color: '#6b6d7b', bg: '#f1f0ec' },
+};
+
+/** Odseky textu z analýzy (oddelené prázdnym riadkom). */
+export function paragraphs(text: string): string[] {
+    return text
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0);
 }
 
 /** Percentuálna zmena oproti minulému roku; null, keď sa nedá porovnať. */

@@ -103,6 +103,11 @@ class User extends Authenticatable
         return $this->hasMany(PushToken::class);
     }
 
+    public function wrappedResolutions(): HasMany
+    {
+        return $this->hasMany(WrappedResolution::class);
+    }
+
     public function wrappedYears(): HasMany
     {
         return $this->hasMany(WrappedYear::class);

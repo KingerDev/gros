@@ -7,8 +7,9 @@ use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\WrappedYear;
-use App\Services\Assistant\AssistantClient;
 use App\Services\Assistant\AssistantException;
+use App\Services\Assistant\ClaudeStructuredClient;
+use App\Services\Assistant\StructuredClient;
 use App\Services\WrappedService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -52,21 +53,41 @@ class WrappedTest extends TestCase
         ]);
     }
 
-    protected function fakeComment(string|AssistantException $answer): void
+    /** @param  array<string, mixed>|AssistantException  $answer */
+    protected function fakeAnalysis(array|AssistantException $answer): object
     {
-        $this->app->bind(AssistantClient::class, fn () => new class($answer) implements AssistantClient
+        $fake = new class($answer) implements StructuredClient
         {
-            public function __construct(protected string|AssistantException $answer) {}
+            public array $calls = [];
 
-            public function send(string $system, array $messages, array $tools): array
+            public function __construct(protected array|AssistantException $answer) {}
+
+            public function json(string $model, string $effort, string $system, string $user, array $schema): array
             {
+                $this->calls[] = compact('model', 'effort', 'user');
                 if ($this->answer instanceof AssistantException) {
                     throw $this->answer;
                 }
 
-                return ['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => $this->answer]]];
+                return $this->answer;
             }
-        });
+        };
+        $this->app->instance(StructuredClient::class, $fake);
+
+        return $fake;
+    }
+
+    /** @return array<string, mixed> */
+    protected function analysis(array $goals = []): array
+    {
+        return [
+            'headline' => 'Skvelý rok.',
+            'summary' => "Prvý odsek.\n\nDruhý odsek.",
+            'sections' => [['title' => 'Kam idú peniaze', 'body' => 'Najviac na jedlo.', 'tone' => 'warn', 'chart' => 'categories']],
+            'recommendations' => [['title' => 'Menej reštaurácií', 'body' => 'Var doma.', 'impact' => 'asi 300 € ročne']],
+            'goals' => $goals,
+            'resolutionsReview' => '',
+        ];
     }
 
     public function test_totals_categories_and_comparison_with_same_days_last_year(): void
@@ -167,19 +188,23 @@ class WrappedTest extends TestCase
 
     public function test_finalized_year_is_frozen_and_can_be_reopened(): void
     {
-        $this->fakeComment('Skvelý rok.');
+        $fake = $this->fakeAnalysis($this->analysis());
         $this->txn('2025-06-01', 100);
 
         $this->actingAs($this->user)->post('/wrapped/2025/finalize')->assertRedirect()->assertSessionHas('success');
 
         $row = WrappedYear::where('year', 2025)->first();
         $this->assertNotNull($row->finalized_at);
-        $this->assertSame('Skvelý rok.', $row->comment);
+        // analýza beží po odpovedi a uloží sa k roku
+        $this->assertSame('done', $row->analysis_status);
+        $this->assertSame('Skvelý rok.', $row->analysis['headline']);
+        $this->assertSame('claude-opus-5-6', $fake->calls[0]['model']);
 
         // neskoršia zmena sa do uzavretého roka nepremietne
         $this->txn('2025-07-01', 50);
         $this->actingAs($this->user)->get('/wrapped?year=2025')
-            ->assertInertia(fn (Assert $p) => $p->where('wrapped.final', true)->where('wrapped.data.totals.expense', 100));
+            ->assertInertia(fn (Assert $p) => $p->where('wrapped.final', true)->where('wrapped.data.totals.expense', 100)
+                ->where('wrapped.analysisStatus', 'done')->where('wrapped.analysis.sections.0.chart', 'categories'));
 
         $this->actingAs($this->user)->delete('/wrapped/2025/finalize')->assertRedirect();
         $this->actingAs($this->user)->get('/wrapped?year=2025')
@@ -194,26 +219,85 @@ class WrappedTest extends TestCase
         $this->assertNull(WrappedYear::where('year', 2026)->value('finalized_at'));
     }
 
-    public function test_finalize_survives_failed_comment(): void
+    public function test_finalize_survives_failed_analysis(): void
     {
-        $this->fakeComment(new AssistantException('nedostupné'));
+        $this->fakeAnalysis(new AssistantException('Služba neodpovedá.'));
         $this->txn('2025-06-01', 100);
 
         $this->actingAs($this->user)->post('/wrapped/2025/finalize')->assertRedirect();
 
         $row = WrappedYear::where('year', 2025)->first();
         $this->assertNotNull($row->finalized_at);
-        $this->assertNull($row->comment);
+        $this->assertSame('failed', $row->analysis_status);
+        $this->actingAs($this->user)->get('/wrapped?year=2025')
+            ->assertInertia(fn (Assert $p) => $p->where('wrapped.analysisStatus', 'failed')->where('wrapped.analysisError', 'Služba neodpovedá.'));
     }
 
-    public function test_comment_can_be_generated_for_preliminary_year(): void
+    public function test_analysis_for_preliminary_year_keeps_only_valid_goals(): void
     {
-        $this->fakeComment('Zatiaľ predbežne dobré.');
+        $foreign = Category::create(['user_id' => User::factory()->create()->id, 'name' => 'Cudzia', 'type' => 'expense', 'color' => '#000000', 'icon' => 'x', 'position' => 1]);
+        $fake = $this->fakeAnalysis($this->analysis([
+            ['type' => 'savings_rate_min', 'target' => 35, 'categoryId' => 0, 'reason' => 'Drž tempo.'],
+            ['type' => 'category_max', 'target' => 1200, 'categoryId' => $this->food->id, 'reason' => 'Menej jedla vonku.'],
+            ['type' => 'category_max', 'target' => 100, 'categoryId' => $foreign->id, 'reason' => 'x'],
+            ['type' => 'nieco_ine', 'target' => 5, 'categoryId' => 0, 'reason' => 'x'],
+        ]));
         $this->txn('2026-06-01', 100);
 
-        $this->actingAs($this->user)->post('/wrapped/2026/comment')->assertRedirect();
+        $this->actingAs($this->user)->post('/wrapped/2026/analysis')->assertRedirect();
 
-        $this->assertSame('Zatiaľ predbežne dobré.', WrappedYear::where('year', 2026)->value('comment'));
+        $a = WrappedYear::where('year', 2026)->value('analysis');
+        $this->assertCount(2, $a['goals']);
+        $this->assertSame('Miera úspor aspoň 35 %', $a['goals'][0]['label']);
+        $this->assertSame('Jedlo najviac 1 200 €', $a['goals'][1]['label']);
+        // model dostal podklady za celý rok aj typy cieľov
+        $this->assertStringContainsString('kategorieVydavkov', $fake->calls[0]['user']);
+    }
+
+    public function test_resolutions_are_stored_for_next_year_and_evaluated(): void
+    {
+        $this->txn('2026-01-05', 3000, $this->salary, 'income');
+        $this->txn('2026-02-01', 200);
+        $this->txn('2026-03-01', 500, $this->fun);
+
+        // ciele z Wrapped 2025 platia na rok 2026
+        $this->actingAs($this->user)->post('/wrapped/2025/resolutions', ['goals' => [
+            ['type' => 'savings_rate_min', 'target' => 50],
+            ['type' => 'category_max', 'target' => 100, 'categoryId' => $this->food->id, 'reason' => 'Var doma.'],
+            ['type' => 'expense_max', 'target' => 1000],
+        ]])->assertRedirect()->assertSessionHasNoErrors();
+
+        $r = collect(app(WrappedService::class)->build($this->user, 2026)['resolutions'])->keyBy('type');
+        $this->assertSame('done', $r['savings_rate_min']['status']);
+        $this->assertSame('failed', $r['category_max']['status']);
+        $this->assertSame(200.0, $r['category_max']['actual']);
+        $this->assertSame('on_track', $r['expense_max']['status']);
+
+        $this->actingAs($this->user)->get('/dashboard')
+            ->assertInertia(fn (Assert $p) => $p->where('resolutions.year', 2026)->has('resolutions.items', 3));
+
+        // nové uloženie nahradí doterajšie ciele toho roka
+        $this->actingAs($this->user)->post('/wrapped/2025/resolutions', ['goals' => [['type' => 'invest_min', 'target' => 500]]]);
+        $this->assertSame(['invest_min'], $this->user->wrappedResolutions()->where('year', 2026)->pluck('type')->all());
+    }
+
+    public function test_resolutions_reject_foreign_category_and_foreign_delete(): void
+    {
+        $other = User::factory()->create();
+        $foreign = Category::create(['user_id' => $other->id, 'name' => 'Cudzia', 'type' => 'expense', 'color' => '#000000', 'icon' => 'x', 'position' => 1]);
+
+        $this->actingAs($this->user)->post('/wrapped/2026/resolutions', ['goals' => [
+            ['type' => 'category_max', 'target' => 100, 'categoryId' => $foreign->id],
+        ]])->assertSessionHasErrors('goals.0.categoryId');
+
+        $theirs = $other->wrappedResolutions()->create(['year' => 2027, 'type' => 'invest_min', 'target' => 100]);
+        $this->actingAs($this->user)->delete('/wrapped/resolutions/'.$theirs->id)->assertNotFound();
+        $this->assertDatabaseHas('wrapped_resolutions', ['id' => $theirs->id]);
+    }
+
+    public function test_structured_client_is_bound_to_claude(): void
+    {
+        $this->assertInstanceOf(ClaudeStructuredClient::class, app(StructuredClient::class));
     }
 
     public function test_other_users_data_is_not_mixed_in(): void

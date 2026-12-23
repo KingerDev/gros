@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import Card from '@/components/gros/Card.vue';
 import DeltaBadge from '@/components/gros/DeltaBadge.vue';
+import ResolutionList from '@/components/gros/ResolutionList.vue';
+import WrappedAnalysis from '@/components/gros/WrappedAnalysis.vue';
 import WrappedStories from '@/components/gros/WrappedStories.vue';
 import { useGros } from '@/composables/useGros';
 import { useWrappedImage } from '@/composables/useWrappedImage';
 import GrosLayout from '@/layouts/GrosLayout.vue';
-import { changePct, type WrappedHistoryRow, type WrappedPayload } from '@/lib/wrapped';
+import { changePct, paragraphs, type NextResolution, type WrappedHistoryRow, type WrappedPayload } from '@/lib/wrapped';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import { Download, Lock, LockOpen, Play, RefreshCw, Sparkles } from 'lucide-vue-next';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
 const props = defineProps<{
     year: number | null;
     years: number[];
     wrapped: WrappedPayload | null;
     history: WrappedHistoryRow[];
+    nextResolutions: NextResolution[];
 }>();
 
 const { eur, eurS, num, formatDate, primary, primarySoft, grad } = useGros();
@@ -24,8 +27,25 @@ const page = usePage();
 const d = computed(() => props.wrapped?.data ?? null);
 const showStories = ref(false);
 const confirmFinalize = ref(false);
-const working = ref<'finalize' | 'reopen' | 'comment' | null>(null);
-const commentError = computed(() => (page.props.errors as Record<string, string> | undefined)?.comment ?? null);
+const working = ref<'finalize' | 'reopen' | 'analysis' | null>(null);
+const analysisError = computed(() => (page.props.errors as Record<string, string> | undefined)?.analysis ?? props.wrapped?.analysisError ?? null);
+const analyzing = computed(() => props.wrapped?.analysisStatus === 'pending');
+
+// analýza beží na serveri pár minút — stránka sa medzitým sama obnovuje
+let poll: ReturnType<typeof setInterval> | null = null;
+function stopPoll() {
+    if (poll) clearInterval(poll);
+    poll = null;
+}
+watch(
+    analyzing,
+    (on) => {
+        stopPoll();
+        if (on) poll = setInterval(() => router.reload({ only: ['wrapped', 'nextResolutions'] }), 5000);
+    },
+    { immediate: true },
+);
+onUnmounted(stopPoll);
 
 // prvé otvorenie roka = rovno príbeh
 onMounted(() => {
@@ -60,13 +80,19 @@ function reopen() {
     working.value = 'reopen';
     router.delete('/wrapped/' + props.year + '/finalize', { preserveScroll: true, onFinish: () => (working.value = null) });
 }
-function writeComment() {
+function analyze() {
     if (!props.year) return;
-    working.value = 'comment';
-    router.post('/wrapped/' + props.year + '/comment', {}, { preserveScroll: true, onFinish: () => (working.value = null) });
+    working.value = 'analysis';
+    router.post('/wrapped/' + props.year + '/analysis', {}, { preserveScroll: true, onFinish: () => (working.value = null) });
 }
 
 const prev = computed(() => d.value?.previous ?? null);
+// do príbehu ide titulok a prvý odsek analýzy (alebo starší krátky komentár)
+const storyComment = computed(() => {
+    const a = props.wrapped?.analysis;
+    if (a) return a.headline + ' ' + (paragraphs(a.summary)[0] ?? '');
+    return props.wrapped?.comment ?? null;
+});
 const maxCat = computed(() => Math.max(1, ...(d.value?.categories.top.map((c) => c.amount) ?? [1])));
 const maxMonth = computed(() => Math.max(1, ...(d.value?.months.list.map((m) => Math.max(m.expense, m.income)) ?? [1])));
 const maxHistory = computed(() => Math.max(1, ...props.history.map((h) => Math.max(h.income, h.expense))));
@@ -131,7 +157,7 @@ const maxHistory = computed(() => Math.max(1, ...props.history.map((h) => Math.m
                 </div>
             </div>
             <div v-if="!wrapped!.final && wrapped!.canFinalize" style="font-size: 13px; color: #6b6d7b; margin-top: -8px">
-                Keď rok uzavrieš, čísla sa zmrazia (neskoršie úpravy ich nezmenia) a Claude k nemu napíše komentár.
+                Keď rok uzavrieš, čísla sa zmrazia (neskoršie úpravy ich nezmenia) a Claude k nemu napíše podrobnú analýzu s cieľmi na ďalší rok.
             </div>
 
             <!-- osobnosť + komentár -->
@@ -146,19 +172,29 @@ const maxHistory = computed(() => Math.max(1, ...props.history.map((h) => Math.m
                         </div>
                     </div>
                 </div>
-                <Card title="Claude o tvojom roku">
+                <Card title="Analýza od Clauda">
                     <template #right>
-                        <button class="wr-btn" :disabled="working !== null" @click="writeComment">
-                            <RefreshCw v-if="wrapped!.comment" :size="14" :class="{ spin: working === 'comment' }" />
+                        <button class="wr-btn" :disabled="working !== null || analyzing" @click="analyze">
+                            <RefreshCw v-if="analyzing || wrapped!.analysis" :size="14" :class="{ spin: analyzing || working === 'analysis' }" />
                             <Sparkles v-else :size="14" />
-                            {{ working === 'comment' ? 'Píšem…' : wrapped!.comment ? 'Prepísať' : 'Napísať komentár' }}
+                            {{ analyzing ? 'Analyzujem…' : wrapped!.analysis ? 'Prepracovať' : 'Spraviť analýzu' }}
                         </button>
                     </template>
-                    <p v-if="wrapped!.comment" style="margin-top: 12px; font-size: 15px; line-height: 1.55; color: #3a3c4a">{{ wrapped!.comment }}</p>
+                    <template v-if="analyzing">
+                        <p style="margin-top: 12px; font-size: 14px; color: #6b6d7b; line-height: 1.5">
+                            Claude prechádza celý rok — kategórie, mesiace, investície, minulé roky. Trvá to zvyčajne 1–3 minúty, stránka sa obnoví sama.
+                        </p>
+                    </template>
+                    <template v-else-if="wrapped!.analysis">
+                        <div class="font-display" style="margin-top: 12px; font-size: 18px; font-weight: 800; line-height: 1.3">{{ wrapped!.analysis.headline }}</div>
+                        <p style="margin-top: 8px; font-size: 14px; line-height: 1.55; color: #3a3c4a">{{ paragraphs(wrapped!.analysis.summary)[0] }}</p>
+                        <a href="#analyza" style="display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 700" :style="{ color: primary }">Celá analýza a ciele ↓</a>
+                    </template>
+                    <p v-else-if="wrapped!.comment" style="margin-top: 12px; font-size: 15px; line-height: 1.55; color: #3a3c4a">{{ wrapped!.comment }}</p>
                     <p v-else style="margin-top: 12px; font-size: 14px; color: #9a9cab">
-                        Komentár sa napíše sám pri uzavretí roka. Môžeš si ho vypýtať aj teraz.
+                        Podrobná analýza s odporúčaniami a cieľmi na ďalší rok sa spraví sama pri uzavretí roka. Môžeš si ju vypýtať aj teraz.
                     </p>
-                    <p v-if="commentError" style="margin-top: 8px; font-size: 13px; color: #e8544e">{{ commentError }}</p>
+                    <p v-if="analysisError && !analyzing" style="margin-top: 8px; font-size: 13px; color: #e8544e">{{ analysisError }}</p>
                 </Card>
             </div>
 
@@ -290,6 +326,7 @@ const maxHistory = computed(() => Math.max(1, ...props.history.map((h) => Math.m
                                 <span>Zmena za rok</span>
                                 <b :style="{ color: d.netWorth.change >= 0 ? '#2ba35a' : '#e8544e' }">{{ d.netWorth.change >= 0 ? '+' : '−' }}{{ eur(d.netWorth.change) }}</b>
                             </div>
+                            <div v-if="d.netWorth.newDebt > 0" class="wr-line"><span>Nový úver</span><b>{{ eur(d.netWorth.newDebt) }}</b></div>
                             <div v-if="d.netWorth.debtRepaid > 0" class="wr-line"><span>Splatený dlh</span><b>{{ eur(d.netWorth.debtRepaid) }}</b></div>
                         </template>
                         <template v-if="d.investments">
@@ -329,6 +366,15 @@ const maxHistory = computed(() => Math.max(1, ...props.history.map((h) => Math.m
                         <div v-if="d.receipts.discounts > 0" class="wr-line"><span>Ušetrené na zľavách</span><b>{{ eur(d.receipts.discounts) }}</b></div>
                     </div>
                 </Card>
+            </div>
+
+            <!-- ciele na tento rok (keď ešte nie je analýza, ktorá ich ukáže) -->
+            <Card v-if="d.resolutions?.length && !wrapped!.analysis" :title="'Ciele na rok ' + year">
+                <div style="margin-top: 14px"><ResolutionList :items="d.resolutions" /></div>
+            </Card>
+
+            <div v-if="wrapped!.analysis" id="analyza" style="scroll-margin-top: 20px">
+                <WrappedAnalysis :year="year!" :data="d" :history="history" :analysis="wrapped!.analysis" :next-resolutions="nextResolutions" />
             </div>
 
             <!-- porovnanie rokov -->
@@ -387,7 +433,7 @@ const maxHistory = computed(() => Math.max(1, ...props.history.map((h) => Math.m
             </div>
         </div>
 
-        <WrappedStories v-if="showStories && d" :data="d" :comment="wrapped!.comment" @close="closeStories" />
+        <WrappedStories v-if="showStories && d" :data="d" :comment="storyComment" @close="closeStories" />
     </GrosLayout>
 </template>
 

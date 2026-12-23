@@ -134,7 +134,9 @@ Route::get('wrapped', [WrappedController::class, 'index'])->name('wrapped.index'
 Route::post('wrapped/{year}/seen', [WrappedController::class, 'seen'])->whereNumber('year')->name('wrapped.seen');
 Route::post('wrapped/{year}/finalize', [WrappedController::class, 'finalize'])->whereNumber('year')->middleware('throttle:6,1')->name('wrapped.finalize');
 Route::delete('wrapped/{year}/finalize', [WrappedController::class, 'reopen'])->whereNumber('year')->name('wrapped.reopen');
-Route::post('wrapped/{year}/comment', [WrappedController::class, 'comment'])->whereNumber('year')->middleware('throttle:6,1')->name('wrapped.comment');
+Route::post('wrapped/{year}/analysis', [WrappedController::class, 'analyze'])->whereNumber('year')->middleware('throttle:6,1')->name('wrapped.analyze');
+Route::post('wrapped/{year}/resolutions', [WrappedController::class, 'storeResolutions'])->whereNumber('year')->name('wrapped.resolutions.store');
+Route::delete('wrapped/resolutions/{resolution}', [WrappedController::class, 'destroyResolution'])->name('wrapped.resolutions.destroy');
 
 // Kategórie (správa)
 Route::get('categories', [CategoryController::class, 'index'])->name('categories.index');

@@ -10,11 +10,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class WrappedYear extends Model
 {
-    protected $fillable = ['user_id', 'year', 'data', 'comment', 'finalized_at', 'seen_at'];
+    protected $fillable = ['user_id', 'year', 'data', 'comment', 'analysis', 'analysis_status', 'analysis_error', 'analysis_started_at', 'finalized_at', 'seen_at'];
 
     protected $casts = [
         'year' => 'integer',
         'data' => 'array',
+        'analysis' => 'array',
+        'analysis_started_at' => 'datetime',
         'finalized_at' => 'datetime',
         'seen_at' => 'datetime',
     ];
@@ -22,6 +24,13 @@ class WrappedYear extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /** Analýza beží, ak nie je staršia ako 15 minút (inak proces spadol). */
+    public function analysisRunning(): bool
+    {
+        return $this->analysis_status === 'pending'
+            && $this->analysis_started_at?->gt(now()->subMinutes(15));
     }
 
     public function isFinal(): bool

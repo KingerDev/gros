@@ -11,6 +11,7 @@ use App\Services\Receipts\ReceiptItemAnalytics;
 use App\Support\Period;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -175,8 +176,73 @@ class WrappedService
         ];
 
         $data['persona'] = $this->persona($data);
+        // ročné ciele na tento rok a ako dopadli (pri uzavretí sa zmrazia spolu s číslami)
+        $data['resolutions'] = WrappedResolutions::evaluate(
+            $user->wrappedResolutions()->with('category')->where('year', $year)->orderBy('id')->get(),
+            $data,
+        );
 
         return $data;
+    }
+
+    /**
+     * Priebeh ročných cieľov — na dashboard. Prepočet celého roka nie je lacný,
+     * preto sa drží v cache, kým sa nezmení žiadna transakcia ani cieľ.
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    public function resolutionProgress(User $user, int $year): ?array
+    {
+        $res = $user->wrappedResolutions()->where('year', $year);
+        if (! $res->exists()) {
+            return null;
+        }
+
+        $stamp = implode('|', [
+            $user->transactions()->count(),
+            $user->transactions()->max('updated_at'),
+            $res->max('updated_at'),
+            $res->count(),
+        ]);
+
+        return Cache::remember(
+            'wrapped-resolutions:'.$user->id.':'.$year.':'.md5($stamp),
+            now()->addDay(),
+            fn () => $this->build($user, $year)['resolutions'],
+        );
+    }
+
+    /**
+     * Výdavky po kategóriách a mesiacoch — podklad pre analýzu.
+     *
+     * @return list<array{category: string, months: array<int, float>, total: float}>
+     */
+    public function categoryMonths(User $user, int $year, int $limit = 15): array
+    {
+        $start = CarbonImmutable::create($year, 1, 1);
+        $end = min(CarbonImmutable::today(), $start->endOfYear()->startOfDay());
+        $period = new Period('year', $start, $end, (string) $year, (string) $year);
+        $names = $user->categories()->pluck('name', 'id');
+
+        return $this->rows($user, $period)
+            ->where('type', 'expense')
+            ->groupBy('category_id')
+            ->map(function (Collection $g, $id) use ($names) {
+                $months = array_fill(1, 12, 0.0);
+                foreach ($g as $t) {
+                    $months[$t->date->month] += (float) $t->net_amount;
+                }
+
+                return [
+                    'category' => $names->get($id) ?? 'Bez kategórie',
+                    'months' => array_map(fn ($v) => round($v, 2), $months),
+                    'total' => round(array_sum($months), 2),
+                ];
+            })
+            ->sortByDesc('total')
+            ->take($limit)
+            ->values()
+            ->all();
     }
 
     /** @return array<string, mixed> */
@@ -244,7 +310,10 @@ class WrappedService
             $drop = $down ? $card($down['id'], $down['cur'], $down['prev']) + ['diff' => round($down['diff'], 2)] : null;
         }
 
-        return ['top' => $top, 'count' => $cur->count(), 'rise' => $rise, 'drop' => $drop];
+        // všetky kategórie (pre ročné ciele typu „kategória najviac X €")
+        $all = $cur->map(fn ($g) => ['id' => (int) $g['category_id'], 'name' => $cats->get($g['category_id'])?->name ?? 'Bez kategórie', 'amount' => round($g['amount'], 2)])->values()->all();
+
+        return ['top' => $top, 'count' => $cur->count(), 'rise' => $rise, 'drop' => $drop, 'all' => $all];
     }
 
     /**
@@ -535,6 +604,7 @@ class WrappedService
             'change' => $startPoint ? round($endPoint['value'] - $startPoint['value'], 2) : null,
             'debtRepaid' => round(max(0, $debtStart + $newDebt - $debtEnd), 2),
             'debtEnd' => round($debtEnd, 2),
+            'newDebt' => round($newDebt, 2),
         ];
     }
 

@@ -9,6 +9,7 @@ use App\Services\EmergencyFundService;
 use App\Services\FinanceService;
 use App\Services\NetWorthService;
 use App\Services\SpendingPlanService;
+use App\Services\WrappedService;
 use App\Support\ChartRange;
 use App\Support\Period;
 use Illuminate\Http\Request;
@@ -25,6 +26,7 @@ class DashboardController extends Controller
         NetWorthService $netWorth,
         AnomalyDetector $anomalies,
         EmergencyFundService $fund,
+        WrappedService $wrapped,
     ): Response {
         $user = $request->user();
         $period = Period::fromRequest($request)->settled();
@@ -95,6 +97,9 @@ class DashboardController extends Controller
             ]),
             'loanOwed' => $loanOwed,
             'plan' => $plan->current($user),
+            // ročné ciele z Wrapped na tento rok
+            'resolutions' => ($res = $wrapped->resolutionProgress($user, $thisYear = now()->year))
+                ? ['year' => $thisYear, 'items' => $res] : null,
         ]);
     }
 

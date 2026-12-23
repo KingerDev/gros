@@ -10,7 +10,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 const props = defineProps<{ data: WrappedData; comment: string | null }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { eur, num, formatDate } = useGros();
+const { eur, eurS, num, formatDate } = useGros();
 const { download, busy } = useWrappedImage();
 
 const d = computed(() => props.data);
@@ -29,6 +29,7 @@ const slides = computed(() => {
     if (x.investments) s.push('investments');
     if (x.netWorth) s.push('networth');
     if (x.goals.length) s.push('goals');
+    if (x.resolutions?.length) s.push('resolutions');
     s.push('persona');
     if (props.comment) s.push('comment');
     s.push('summary');
@@ -368,17 +369,18 @@ const noSpendPct = computed(() => (d.value.days.tracked ? (d.value.days.noSpend 
                                     {{ d.netWorth.change >= 0 ? '+' : '−' }}{{ eur(up(d.netWorth.change)) }}
                                 </div>
                                 <div class="rise lead" style="--d: 2">
-                                    z {{ eur(d.netWorth.start ?? 0) }} na <b>{{ eur(d.netWorth.end) }}</b>
+                                    z {{ eurS(d.netWorth.start ?? 0) }} na <b>{{ eurS(d.netWorth.end) }}</b>
                                 </div>
                             </template>
                             <template v-else>
-                                <div class="rise big font-display" style="--d: 1">{{ eur(up(d.netWorth.end)) }}</div>
+                                <div class="rise big font-display" style="--d: 1">{{ eurS(up(d.netWorth.end)) }}</div>
                                 <div class="rise lead" style="--d: 2">na konci roka</div>
                             </template>
                             <div v-if="d.netWorth.debtRepaid > 0" class="rise card" style="--d: 3">
                                 <div class="muted">Splatený dlh</div>
                                 <div class="mid font-display">{{ eur(d.netWorth.debtRepaid) }}</div>
                                 <div v-if="d.netWorth.debtEnd > 0" class="lead">ostáva {{ eur(d.netWorth.debtEnd) }}</div>
+                                <div v-if="d.netWorth.newDebt > 0" class="lead">nový úver tento rok {{ eur(d.netWorth.newDebt) }}</div>
                                 <div v-else class="lead">a si bez dlhov 🎉</div>
                             </div>
                         </template>
@@ -389,6 +391,19 @@ const noSpendPct = computed(() => (d.value.days.tracked ? (d.value.days.noSpend 
                             <div class="rise mega font-display" style="--d: 1">{{ d.goals.length }}</div>
                             <div class="bars">
                                 <div v-for="(g, i) in d.goals" :key="g" class="rise list-row" :style="{ '--d': 2 + i * 0.6 }">✅ {{ g }}</div>
+                            </div>
+                        </template>
+
+                        <!-- ROČNÉ CIELE -->
+                        <template v-else-if="current === 'resolutions' && d.resolutions">
+                            <div class="rise kicker" style="--d: 0">Tvoje ciele na rok {{ d.year }}</div>
+                            <div class="rise mega font-display" style="--d: 1">
+                                {{ d.resolutions.filter((r) => r.status === 'done').length }}/{{ d.resolutions.length }}
+                            </div>
+                            <div class="bars">
+                                <div v-for="(r, i) in d.resolutions" :key="r.id" class="rise list-row" :style="{ '--d': 2 + i * 0.6 }">
+                                    {{ r.status === 'done' ? '✅' : r.status === 'on_track' ? '🟢' : r.status === 'behind' ? '🟠' : '❌' }} {{ r.label }}
+                                </div>
                             </div>
                         </template>
 

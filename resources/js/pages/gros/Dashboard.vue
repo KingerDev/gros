@@ -7,11 +7,13 @@ import LineChart from '@/components/gros/LineChart.vue';
 import PeriodSelector from '@/components/gros/PeriodSelector.vue';
 import ProgressBar from '@/components/gros/ProgressBar.vue';
 import RangeChips from '@/components/gros/RangeChips.vue';
+import ResolutionList from '@/components/gros/ResolutionList.vue';
 import StatCard from '@/components/gros/StatCard.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import { rangeChangeLabel } from '@/lib/gros';
+import type { WrappedResolution } from '@/lib/wrapped';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -107,6 +109,7 @@ const props = defineProps<{
     goals: Goal[];
     loanOwed: number;
     plan: Plan;
+    resolutions: { year: number; items: WrappedResolution[] } | null;
 }>();
 
 const { eur, eurS, num, grad, primary, primarySoft, catColor, catName, hexToRgba, formatDate } = useGros();
@@ -657,6 +660,12 @@ const planColor = computed(() =>
                     </Card>
                 </div>
                 <div style="flex: 1; min-width: 280px">
+                    <Card v-if="resolutions" :title="'Ciele na rok ' + resolutions.year" style="margin-bottom: 18px">
+                        <template #right>
+                            <Link href="/wrapped" style="font-size: 13px; font-weight: 700" :style="{ color: primary }">Wrapped →</Link>
+                        </template>
+                        <div style="margin-top: 14px"><ResolutionList :items="resolutions.items" compact /></div>
+                    </Card>
                     <Card title="Sporiace ciele">
                         <template #right>
                             <button
