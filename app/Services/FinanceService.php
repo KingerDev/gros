@@ -96,11 +96,11 @@ class FinanceService
             ->get(['id', 'parent_id'])
             ->groupBy('parent_id');
 
-        return $user->budgets()->get()->map(function ($b) use ($user, $today, $childrenByParent) {
+        return $user->budgets()->with('categories:id')->orderBy('id')->get()->map(function ($b) use ($user, $today, $childrenByParent) {
             [$from, $total] = $this->budgetPeriod($b->period, $today);
 
-            $children = $childrenByParent->get($b->category_id);
-            $catIds = collect([$b->category_id])->merge($children?->pluck('id') ?? [])->all();
+            $chosen = $b->categoryIds();
+            $catIds = $this->expandCategories($chosen, $childrenByParent);
 
             // výdavky z udalostí čerpajú rozpočet udalosti, nie mesačný rozpočet kategórie
             $spent = (float) $user->transactions()->analyzed()->routine()
@@ -116,15 +116,30 @@ class FinanceService
             return [
                 'id' => $b->id,
                 'category_id' => $b->category_id,
+                'category_ids' => $chosen,
+                'name' => $b->name,
                 'limit_amount' => (float) $b->limit_amount,
                 'period' => $b->period,
                 'spent' => $spent,
                 'projected' => round($projected, 2),
                 'elapsed' => $elapsed,
                 'total' => $total,
-                'is_group' => count($catIds) > 1,
+                'is_group' => count($catIds) > count($chosen),
             ];
         })->values();
+    }
+
+    /**
+     * Vybrané kategórie rozpočtu + podkategórie tých, ktoré sú skupinou.
+     *
+     * @param  list<int>  $ids
+     * @return list<int>
+     */
+    protected function expandCategories(array $ids, Collection $childrenByParent): array
+    {
+        return collect($ids)
+            ->flatMap(fn ($id) => collect([$id])->merge($childrenByParent->get($id)?->pluck('id') ?? []))
+            ->unique()->values()->all();
     }
 
     /**
@@ -151,9 +166,8 @@ class FinanceService
     {
         [$from] = $this->budgetPeriod($budget->period);
 
-        $catIds = collect([$budget->category_id])
-            ->merge($user->categories()->where('parent_id', $budget->category_id)->pluck('id'))
-            ->all();
+        $childrenByParent = $user->categories()->whereNotNull('parent_id')->get(['id', 'parent_id'])->groupBy('parent_id');
+        $catIds = $this->expandCategories($budget->categoryIds(), $childrenByParent);
 
         return $user->transactions()->analyzed()->routine()
             ->where('type', 'expense')

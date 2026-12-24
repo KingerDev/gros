@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FocusPanel from '@/components/gros/FocusPanel.vue';
+import { useFocusPanel } from '@/composables/useFocusPanel';
 import { useGros } from '@/composables/useGros';
 import { Link, usePage } from '@inertiajs/vue3';
 import { useMediaQuery } from '@vueuse/core';
@@ -18,8 +20,10 @@ import {
     Settings,
     ShieldCheck,
     Sparkles,
+    Target,
     TrendingUp,
     Wallet,
+    X,
 } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 
@@ -29,6 +33,11 @@ const page = usePage();
 const { grad, primary, primarySoft, eurS, summary, hexToRgba } = useGros();
 
 const isDesktop = useMediaQuery('(min-width: 860px)');
+
+// Pravý panel: na širokej obrazovke stále vedľa obsahu, inak vysúvací
+const { data: focus, docked } = useFocusPanel();
+const focusOpen = ref(false);
+watch(docked, (d) => d && (focusOpen.value = false));
 
 const nav = [
     { label: 'Prehľad', href: '/dashboard', icon: LayoutGrid },
@@ -49,6 +58,9 @@ const nav = [
 ];
 
 const currentPath = computed(() => new URL(page.props.ziggy?.location ?? window.location.href).pathname);
+
+// po prechode na inú stránku sa vysúvací panel zavrie
+watch(currentPath, () => (focusOpen.value = false));
 
 function isActive(href: string): boolean {
     const p = currentPath.value;
@@ -211,7 +223,10 @@ watch(
 
         <!-- Main -->
         <main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
-            <header style="display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 22px 30px 6px">
+            <header
+                style="display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 22px 30px 6px; width: 100%"
+                :style="{ maxWidth: docked ? '1680px' : 'none' }"
+            >
                 <div style="display: flex; align-items: center; gap: 11px; min-width: 0">
                     <div
                         v-if="!isDesktop"
@@ -256,16 +271,76 @@ watch(
                     >
                         <Settings :size="18" :stroke-width="2.2" />
                     </Link>
+                    <button
+                        v-if="focus && !docked"
+                        type="button"
+                        title="Rozpočty a ciele"
+                        style="
+                            position: relative;
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 12px;
+                            background: #fff;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            color: #61637a;
+                            box-shadow: 0 2px 8px rgba(60, 55, 40, 0.06);
+                        "
+                        @click="focusOpen = true"
+                    >
+                        <Target :size="19" :stroke-width="2.2" />
+                        <span
+                            v-if="focus.alerts"
+                            style="
+                                position: absolute;
+                                top: -5px;
+                                right: -5px;
+                                min-width: 18px;
+                                height: 18px;
+                                padding: 0 5px;
+                                border-radius: 999px;
+                                background: #e8544e;
+                                color: #fff;
+                                font-size: 11px;
+                                font-weight: 800;
+                                display: flex;
+                                align-items: center;
+                                justify-content: center;
+                            "
+                            >{{ focus.alerts }}</span
+                        >
+                    </button>
                     <slot name="action" />
                 </div>
             </header>
 
-            <div style="padding: 14px 30px 40px; max-width: 1160px; width: 100%">
-                <div v-if="!isDesktop" class="font-display" style="font-weight: 800; font-size: 25px; letter-spacing: -0.6px; margin: 2px 0 16px">
-                    {{ title }}
+            <div
+                style="display: flex; align-items: flex-start; gap: 22px; padding: 14px 30px 40px; width: 100%"
+                :style="{ maxWidth: docked ? '1680px' : '1160px' }"
+            >
+                <div style="flex: 1; min-width: 0">
+                    <div v-if="!isDesktop" class="font-display" style="font-weight: 800; font-size: 25px; letter-spacing: -0.6px; margin: 2px 0 16px">
+                        {{ title }}
+                    </div>
+                    <slot />
+                    <div v-if="!isDesktop" style="height: 88px"></div>
                 </div>
-                <slot />
-                <div v-if="!isDesktop" style="height: 88px"></div>
+                <aside
+                    v-if="docked && focus"
+                    style="
+                        width: 318px;
+                        flex-shrink: 0;
+                        position: sticky;
+                        top: 16px;
+                        max-height: calc(100vh - 32px);
+                        overflow-y: auto;
+                        padding-bottom: 4px;
+                        scrollbar-width: thin;
+                    "
+                >
+                    <FocusPanel :data="focus" />
+                </aside>
             </div>
         </main>
 
@@ -295,6 +370,38 @@ watch(
             </Link>
         </nav>
 
+        <!-- Vysúvací panel (užšie okno) -->
+        <Transition name="gros-drawer">
+            <div v-if="focusOpen && focus && !docked" style="position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end">
+                <div style="position: absolute; inset: 0; background: rgba(20, 18, 30, 0.35)" @click="focusOpen = false"></div>
+                <div
+                    class="gros-drawer-panel"
+                    style="position: relative; width: min(370px, 92vw); height: 100%; overflow-y: auto; background: #f5f4ef; padding: 18px 16px 30px"
+                >
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px">
+                        <div class="font-display" style="font-weight: 800; font-size: 19px; letter-spacing: -0.4px">Rozpočty a ciele</div>
+                        <button
+                            type="button"
+                            style="
+                                width: 34px;
+                                height: 34px;
+                                border-radius: 10px;
+                                background: #fff;
+                                display: flex;
+                                align-items: center;
+                                justify-content: center;
+                                color: #61637a;
+                            "
+                            @click="focusOpen = false"
+                        >
+                            <X :size="18" :stroke-width="2.2" />
+                        </button>
+                    </div>
+                    <FocusPanel :data="focus" />
+                </div>
+            </div>
+        </Transition>
+
         <!-- Flash toast -->
         <Transition name="gros-toast">
             <div
@@ -321,6 +428,22 @@ watch(
 </template>
 
 <style scoped>
+.gros-drawer-enter-active,
+.gros-drawer-leave-active {
+    transition: opacity 0.2s ease;
+}
+.gros-drawer-enter-active .gros-drawer-panel,
+.gros-drawer-leave-active .gros-drawer-panel {
+    transition: transform 0.25s ease;
+}
+.gros-drawer-enter-from,
+.gros-drawer-leave-to {
+    opacity: 0;
+}
+.gros-drawer-enter-from .gros-drawer-panel,
+.gros-drawer-leave-to .gros-drawer-panel {
+    transform: translateX(100%);
+}
 .gros-toast-enter-active,
 .gros-toast-leave-active {
     transition: all 0.3s ease;

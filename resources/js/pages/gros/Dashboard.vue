@@ -10,6 +10,7 @@ import RangeChips from '@/components/gros/RangeChips.vue';
 import ResolutionList from '@/components/gros/ResolutionList.vue';
 import StatCard from '@/components/gros/StatCard.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
+import { useFocusPanel } from '@/composables/useFocusPanel';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import { rangeChangeLabel } from '@/lib/gros';
@@ -41,6 +42,8 @@ interface NetWorthMonth {
 interface BudgetRow {
     id: number;
     category_id: number;
+    category_ids: number[];
+    name: string | null;
     limit_amount: number;
     period: string;
     spent: number;
@@ -112,7 +115,10 @@ const props = defineProps<{
     resolutions: { year: number; items: WrappedResolution[] } | null;
 }>();
 
-const { eur, eurS, num, grad, primary, primarySoft, catColor, catName, hexToRgba, formatDate } = useGros();
+const { eur, eurS, num, grad, primary, primarySoft, catColor, budgetName, hexToRgba, formatDate } = useGros();
+
+// rozpočty a ciele sú na širokej obrazovke v pravom paneli layoutu
+const { docked } = useFocusPanel();
 
 const showTxn = ref(false);
 const showGoal = ref(false);
@@ -614,7 +620,7 @@ const planColor = computed(() =>
                         </div>
                     </Card>
                 </div>
-                <div style="flex: 1; min-width: 280px">
+                <div v-if="!docked" style="flex: 1; min-width: 280px">
                     <Card title="Rozpočty">
                         <template #right>
                             <Link href="/budgets" style="font-size: 12px; font-weight: 700; color: #9a9cab">Všetky →</Link>
@@ -627,9 +633,7 @@ const planColor = computed(() =>
                                             style="width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0"
                                             :style="{ background: catColor(b.category_id) }"
                                         ></span>
-                                        <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{
-                                            catName(b.category_id)
-                                        }}</span>
+                                        <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ budgetName(b) }}</span>
                                         <span style="color: #b0b2bd; font-weight: 500; flex-shrink: 0"
                                             >· {{ periodLabels[b.period] ?? b.period }}</span
                                         >
@@ -659,7 +663,7 @@ const planColor = computed(() =>
                         </div>
                     </Card>
                 </div>
-                <div style="flex: 1; min-width: 280px">
+                <div v-if="!docked" style="flex: 1; min-width: 280px">
                     <Card v-if="resolutions" :title="'Ciele na rok ' + resolutions.year" style="margin-bottom: 18px">
                         <template #right>
                             <Link href="/wrapped" style="font-size: 13px; font-weight: 700" :style="{ color: primary }">Wrapped →</Link>

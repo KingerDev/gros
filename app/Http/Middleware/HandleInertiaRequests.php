@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\Loan;
 use App\Models\User;
+use App\Services\FocusPanel;
 use App\Support\DefaultCategories;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -46,6 +47,8 @@ class HandleInertiaRequests extends Middleware
                 'privacyMode' => (bool) $user->privacy_mode,
             ] : null,
             'summary' => $user ? $this->summary($user) : null,
+            // pravý panel s rozpočtami a cieľmi (pri čiastočnom reloade sa nepočíta)
+            'focus' => fn () => $user ? app(FocusPanel::class)->for($user) : null,
             'categories' => $user ? $this->categories($user) : [],
             'recentCategoryIds' => $user ? $this->recentCategoryIds($user) : [],
             'events' => $user ? $this->events($user) : [],

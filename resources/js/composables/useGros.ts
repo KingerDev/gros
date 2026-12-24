@@ -105,6 +105,13 @@ export function useGros() {
         return c?.icon || (c?.name?.[0] ?? '?');
     }
 
+    /** Názov rozpočtu: vlastný, inak kategórie za sebou („Bar + Reštaurácie"). */
+    function budgetName(b: { category_id: number; category_ids?: number[]; name?: string | null }): string {
+        if (b.name) return b.name;
+        const ids = b.category_ids?.length ? b.category_ids : [b.category_id];
+        return ids.map((id) => catName(id)).join(' + ');
+    }
+
     function kindLabel(kind: string): string {
         return ref.value?.kindLabels?.[kind] ?? kind;
     }
@@ -126,6 +133,7 @@ export function useGros() {
         catColor,
         catIcon,
         catGlyph,
+        budgetName,
         primary,
         grad,
         primarySoft,

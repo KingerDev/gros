@@ -92,6 +92,16 @@ class CategoryController extends Controller
         abort_unless($category->user_id === $request->user()->id, 403);
 
         // Deti sa zmažú kaskádovo, transakciám sa category_id nastaví na null.
+        // Rozpočet s viacerými kategóriami nesmie zaniknúť len preto, že zmizla
+        // jeho hlavná kategória — hlavnou sa stane iná, ktorá ostáva.
+        $gone = $category->children()->pluck('id')->push($category->id)->all();
+        foreach ($request->user()->budgets()->whereIn('category_id', $gone)->with('categories:id')->get() as $budget) {
+            $rest = $budget->categories->pluck('id')->diff($gone)->values();
+            if ($rest->isNotEmpty()) {
+                $budget->update(['category_id' => $rest->first()]);
+            }
+        }
+
         $category->delete();
 
         return back()->with('success', 'Kategória zmazaná.');

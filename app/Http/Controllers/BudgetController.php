@@ -39,7 +39,8 @@ class BudgetController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $request->user()->budgets()->create($this->validated($request));
+        [$data, $ids] = $this->validated($request);
+        $request->user()->budgets()->create($data)->categories()->sync($ids);
 
         return back()->with('success', 'Rozpočet pridaný.');
     }
@@ -48,7 +49,9 @@ class BudgetController extends Controller
     {
         abort_unless($budget->user_id === $request->user()->id, 403);
 
-        $budget->update($this->validated($request));
+        [$data, $ids] = $this->validated($request);
+        $budget->update($data);
+        $budget->categories()->sync($ids);
 
         return back()->with('success', 'Rozpočet upravený.');
     }
@@ -62,13 +65,34 @@ class BudgetController extends Controller
         return back()->with('success', 'Rozpočet zmazaný.');
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Údaje rozpočtu a zoznam jeho kategórií. Prvá vybraná je hlavná (farba, ikona).
+     * Staré volanie s jedným category_id ostáva funkčné.
+     *
+     * @return array{0: array<string, mixed>, 1: list<int>}
+     */
     protected function validated(Request $request): array
     {
-        return $request->validate([
-            'category_id' => ['required', Rule::exists('categories', 'id')->where('user_id', $request->user()->id)->where('type', 'expense')],
+        if (! $request->has('category_ids') && $request->filled('category_id')) {
+            $request->merge(['category_ids' => [$request->input('category_id')]]);
+        }
+
+        $data = $request->validate([
+            'category_ids' => ['required', 'array', 'min:1', 'max:30'],
+            'category_ids.*' => ['integer', 'distinct', Rule::exists('categories', 'id')->where('user_id', $request->user()->id)->where('type', 'expense')],
+            'name' => ['nullable', 'string', 'max:60'],
             'limit_amount' => ['required', 'numeric', 'min:0'],
             'period' => ['required', Rule::in(['week', 'month', 'year'])],
         ]);
+
+        $ids = array_values(array_map('intval', $data['category_ids']));
+
+        return [[
+            'category_id' => $ids[0],
+            // pri jednej kategórii sa názov berie z nej
+            'name' => count($ids) > 1 && filled($data['name'] ?? null) ? trim($data['name']) : null,
+            'limit_amount' => $data['limit_amount'],
+            'period' => $data['period'],
+        ], $ids];
     }
 }

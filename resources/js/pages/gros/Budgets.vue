@@ -9,6 +9,8 @@ import { computed, ref } from 'vue';
 interface Budget {
     id: number;
     category_id: number;
+    category_ids: number[];
+    name: string | null;
     limit_amount: number;
     period: string;
     spent: number;
@@ -23,7 +25,14 @@ const props = defineProps<{
     totals: { limit: number; spent: number; overCount: number };
 }>();
 
-const { eur, eurS, num, grad, primary, primarySoft, catColor, catName, catGlyph, hexToRgba } = useGros();
+const { eur, eurS, num, grad, primary, primarySoft, catColor, catName, catGlyph, budgetName, hexToRgba } = useGros();
+
+/** Pod názvom: obdobie a čo všetko rozpočet pokrýva. */
+function scope(b: Budget): string {
+    const n = b.category_ids.length;
+    if (n > 1) return b.name ? b.category_ids.map((id) => catName(id)).join(', ') : `${n} kategórie`;
+    return b.is_group ? 'celá skupina' : '';
+}
 
 const modalOpen = ref(false);
 const editBudget = ref<Budget | null>(null);
@@ -75,7 +84,7 @@ function status(b: Budget) {
 
 <template>
     <Head title="Rozpočty" />
-    <GrosLayout title="Rozpočty" subtitle="Limity na kategórie a ich čerpanie">
+    <GrosLayout title="Rozpočty" subtitle="Limity na kategórie alebo ich skupiny a ich čerpanie">
         <template #action>
             <AddButton label="Pridať rozpočet" @click="openNew" />
         </template>
@@ -116,7 +125,7 @@ function status(b: Budget) {
             </div>
 
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 2px 12px">
-                <div class="font-display" style="font-weight: 700; font-size: 17px">Rozpočty podľa kategórie</div>
+                <div class="font-display" style="font-weight: 700; font-size: 17px">Rozpočty</div>
                 <button
                     type="button"
                     style="
@@ -164,9 +173,20 @@ function status(b: Budget) {
                             >{{ catGlyph(b.category_id) }}</span
                         >
                         <div style="flex: 1; min-width: 0">
-                            <div style="font-size: 15px; font-weight: 700">{{ catName(b.category_id) }}</div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 600">
-                                {{ periodLabels[b.period] }}<span v-if="b.is_group"> · celá skupina</span>
+                            <div style="font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                                {{ budgetName(b) }}
+                            </div>
+                            <div
+                                style="
+                                    font-size: 12px;
+                                    color: #9a9cab;
+                                    font-weight: 600;
+                                    overflow: hidden;
+                                    text-overflow: ellipsis;
+                                    white-space: nowrap;
+                                "
+                            >
+                                {{ periodLabels[b.period] }}<span v-if="scope(b)"> · {{ scope(b) }}</span>
                             </div>
                         </div>
                         <span

@@ -7,6 +7,8 @@ import { computed, onMounted, ref } from 'vue';
 interface BudgetEdit {
     id: number;
     category_id: number;
+    category_ids?: number[];
+    name?: string | null;
     limit_amount: number | string;
     period: string;
     spent?: number;
@@ -24,7 +26,7 @@ interface BudgetTxn {
 const props = defineProps<{ budget?: BudgetEdit | null }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { categoryTree, primary, primarySoft, eur, catColor, catName, catGlyph, hexToRgba, formatDate } = useGros();
+const { categoryTree, primary, primarySoft, eur, catColor, catName, catGlyph, hexToRgba, formatDate, budgetName } = useGros();
 const editing = computed(() => !!props.budget);
 
 const txns = ref<BudgetTxn[]>([]);
@@ -49,19 +51,53 @@ onMounted(async () => {
 
 // Skupiny výdavkov s ich listami (na optgroupy)
 const expenseGroups = computed(() => categoryTree.value.filter((g) => g.type === 'expense'));
-const firstLeaf = computed(() => {
-    for (const g of expenseGroups.value) {
-        if (g.children.length) return g.children[0].id;
-        return g.id;
-    }
-    return null;
-});
-
-const form = useForm<{ category_id: number | null; limit_amount: string; period: string }>({
-    category_id: props.budget?.category_id ?? firstLeaf.value,
+const form = useForm<{ category_ids: number[]; name: string; limit_amount: string; period: string }>({
+    category_ids: props.budget ? (props.budget.category_ids?.length ? [...props.budget.category_ids] : [props.budget.category_id]) : [],
+    name: props.budget?.name ?? '',
     limit_amount: props.budget ? String(props.budget.limit_amount).replace('.', ',') : '',
     period: props.budget?.period ?? 'month',
 });
+
+// ── Výber kategórií (viac naraz) ─────────────────────────────────────────
+const search = ref('');
+const norm = (s: string) =>
+    s
+        .normalize('NFD')
+        .replace(/\p{Diacritic}/gu, '')
+        .toLowerCase();
+const visibleGroups = computed(() => {
+    const q = norm(search.value.trim());
+    if (!q) return expenseGroups.value;
+    return expenseGroups.value
+        .map((g) => (norm(g.name).includes(q) ? g : { ...g, children: g.children.filter((c) => norm(c.name).includes(q)) }))
+        .filter((g) => norm(g.name).includes(q) || g.children.length);
+});
+const isOn = (id: number) => form.category_ids.includes(id);
+function toggle(id: number, childIds: number[] = []) {
+    if (isOn(id)) {
+        form.category_ids = form.category_ids.filter((x) => x !== id);
+    } else {
+        // celá skupina už obsahuje svoje podkategórie
+        form.category_ids = [...form.category_ids.filter((x) => !childIds.includes(x)), id];
+    }
+}
+const namePlaceholder = computed(() => budgetName({ category_id: form.category_ids[0] ?? 0, category_ids: form.category_ids }));
+
+function chipStyle(on: boolean, color: string, implied = false) {
+    return {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '5px',
+        padding: '6px 10px',
+        borderRadius: '10px',
+        fontSize: '12.5px',
+        fontWeight: 700,
+        border: '1.5px solid ' + (on || implied ? color : '#e6e4dc'),
+        background: on ? hexToRgba(color, 0.14) : implied ? hexToRgba(color, 0.06) : '#fff',
+        color: on || implied ? '#20212e' : '#6a6c7a',
+        opacity: implied ? 0.6 : 1,
+    };
+}
 
 function segStyle(v: string) {
     const active = form.period === v;
@@ -78,14 +114,14 @@ function segStyle(v: string) {
 }
 
 function submit() {
-    form.transform((d) => ({ ...d, limit_amount: parseFloat(String(d.limit_amount).replace(/\s/g, '').replace(',', '.')) || 0 })).submit(
-        editing.value ? 'put' : 'post',
-        editing.value ? `/budgets/${props.budget!.id}` : '/budgets',
-        {
-            preserveScroll: true,
-            onSuccess: () => emit('close'),
-        },
-    );
+    form.transform((d) => ({
+        ...d,
+        name: d.category_ids.length > 1 ? d.name : null,
+        limit_amount: parseFloat(String(d.limit_amount).replace(/\s/g, '').replace(',', '.')) || 0,
+    })).submit(editing.value ? 'put' : 'post', editing.value ? `/budgets/${props.budget!.id}` : '/budgets', {
+        preserveScroll: true,
+        onSuccess: () => emit('close'),
+    });
 }
 
 function destroy() {
@@ -96,19 +132,50 @@ function destroy() {
 <template>
     <Modal :title="editing ? 'Upraviť rozpočet' : 'Nový rozpočet'" @close="emit('close')">
         <div style="margin-bottom: 16px">
-            <label class="gros-label">Kategória</label>
-            <select v-model="form.category_id" class="gros-select">
-                <template v-for="g in expenseGroups" :key="g.id">
-                    <optgroup v-if="g.children.length" :label="(g.icon ? g.icon + ' ' : '') + g.name">
-                        <option :value="g.id">{{ (g.icon ? g.icon + ' ' : '') + g.name }} — celá skupina</option>
-                        <option v-for="c in g.children" :key="c.id" :value="c.id">{{ (c.icon ? c.icon + ' ' : '') + c.name }}</option>
-                    </optgroup>
-                    <option v-else :value="g.id">{{ (g.icon ? g.icon + ' ' : '') + g.name }}</option>
-                </template>
-            </select>
-            <div style="font-size: 11.5px; color: #b0b2bd; font-weight: 600; margin-top: 6px">
-                Rozpočet na celú skupinu počíta výdavky zo všetkých jej podkategórií.
+            <label class="gros-label">Kategórie</label>
+            <input v-model="search" type="text" placeholder="Hľadať kategóriu…" class="gros-input" style="margin-bottom: 8px" />
+            <div style="max-height: 250px; overflow-y: auto; border: 1px solid #eceae2; border-radius: 13px; padding: 10px 12px">
+                <div v-for="g in visibleGroups" :key="g.id" style="padding: 6px 0">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px">
+                        <span style="font-size: 12px; font-weight: 800; color: #8a8c9a">{{ (g.icon ? g.icon + ' ' : '') + g.name }}</span>
+                    </div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 6px">
+                        <button
+                            type="button"
+                            :style="chipStyle(isOn(g.id), g.color)"
+                            @click="
+                                toggle(
+                                    g.id,
+                                    g.children.map((c) => c.id),
+                                )
+                            "
+                        >
+                            {{ isOn(g.id) ? '✓ ' : '' }}{{ g.children.length ? 'Celá skupina' : g.name }}
+                        </button>
+                        <button
+                            v-for="c in g.children"
+                            :key="c.id"
+                            type="button"
+                            :disabled="isOn(g.id)"
+                            :style="chipStyle(isOn(c.id), c.color || g.color, isOn(g.id))"
+                            @click="toggle(c.id)"
+                        >
+                            {{ isOn(c.id) ? '✓ ' : '' }}{{ (c.icon ? c.icon + ' ' : '') + c.name }}
+                        </button>
+                    </div>
+                </div>
+                <div v-if="!visibleGroups.length" style="color: #b0b2bd; font-weight: 600; font-size: 13px; padding: 6px 0">Nič sa nenašlo.</div>
             </div>
+            <div style="font-size: 11.5px; color: #b0b2bd; font-weight: 600; margin-top: 6px">
+                Vyber jednu alebo viac kategórií — rozpočet sčíta výdavky zo všetkých. Celá skupina zahŕňa aj podkategórie.
+            </div>
+            <div v-if="form.errors.category_ids" style="font-size: 12px; color: #e8544e; font-weight: 600; margin-top: 4px">
+                Vyber aspoň jednu kategóriu.
+            </div>
+        </div>
+        <div v-if="form.category_ids.length > 1" style="margin-bottom: 16px">
+            <label class="gros-label">Názov rozpočtu <span style="color: #b0b2bd; font-weight: 600">(nepovinné)</span></label>
+            <input v-model="form.name" type="text" maxlength="60" :placeholder="namePlaceholder" class="gros-input" />
         </div>
         <label class="gros-label">Limit</label>
         <div class="gros-amount-wrap" style="margin-bottom: 16px">
