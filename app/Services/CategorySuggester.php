@@ -6,6 +6,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 
 /**
  * Návrh kategórie podľa poznámky — „Lidl" si zaraďoval do Potravín, tak to
@@ -130,8 +131,8 @@ class CategorySuggester
     /** Porovnávací tvar poznámky: malé písmená, bez diakritiky, čísel a interpunkcie. */
     public function key(?string $note): string
     {
-        $s = mb_strtolower(trim((string) $note));
-        $s = transliterator_transliterate('Any-Latin; Latin-ASCII', $s) ?: $s;
+        // Str::ascii, nie transliterator_transliterate — produkcia nemá rozšírenie intl
+        $s = mb_strtolower(Str::ascii(trim((string) $note)));
         $s = preg_replace('/[^a-z ]+/', ' ', $s) ?? '';
 
         return trim(preg_replace('/\s+/', ' ', $s) ?? '');
