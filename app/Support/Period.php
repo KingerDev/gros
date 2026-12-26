@@ -160,14 +160,46 @@ class Period
     public function comparable(): ?self
     {
         $prev = $this->previous();
-        $today = CarbonImmutable::today();
-        if (! $prev || $this->key !== 'month' || $today->lt($this->from) || $today->gt($this->to)) {
+        if (! $prev || $this->key !== 'month' || ! $this->running()) {
             return $prev;
         }
 
-        $to = $prev->from->addDays($today->day - 1)->min($prev->to);
+        $cut = $this->sameDaysOf($prev);
+        $cut->label .= ' (1.–'.$cut->to->day.'.)';
 
-        return new self('month', $prev->from, $to, $prev->label.' (1.–'.$to->day.'.)', $prev->ref);
+        return $cut;
+    }
+
+    /** Dnešok je v období, takže jeho súčty ešte nie sú konečné. */
+    public function running(): bool
+    {
+        $today = CarbonImmutable::today();
+
+        return $this->from && $this->to && $today->betweenIncluded($this->from, $this->to);
+    }
+
+    /** Bežiace obdobie od začiatku po dnešok — bez platieb zapísaných dopredu. */
+    public function soFar(): self
+    {
+        return $this->running() ? new self($this->key, $this->from, CarbonImmutable::today(), $this->label, $this->ref) : $this;
+    }
+
+    /**
+     * Zo skoršieho obdobia len tie dni, ktoré z tohto už prešli: 26. decembra
+     * z novembra 1.–26., z roka 2025 po 26. december.
+     */
+    public function sameDaysOf(self $earlier): self
+    {
+        if (! $this->running() || ! $earlier->from || ! $earlier->to) {
+            return $earlier;
+        }
+
+        $today = CarbonImmutable::today();
+        $to = $this->key === 'year'
+            ? $today->subYearsNoOverflow($this->from->year - $earlier->from->year)
+            : $earlier->from->addDays((int) $this->from->diffInDays($today));
+
+        return new self($earlier->key, $earlier->from, $to->min($earlier->to), $earlier->label, $earlier->ref);
     }
 
     /** Aplikuje rozsah na query (stĺpec date). */

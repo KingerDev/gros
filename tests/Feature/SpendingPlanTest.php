@@ -60,6 +60,38 @@ class SpendingPlanTest extends TestCase
         $this->assertSame($before['safeToSpend'], $after['safeToSpend']);
     }
 
+    /** Nájom zapísaný ručne a potom pridaný do Predplatného sa nesmie odrátať dvakrát. */
+    public function test_a_subscription_recorded_by_hand_is_not_subtracted_twice(): void
+    {
+        $this->travelTo('2026-12-26 12:00');
+        $spend = fn (float $amount, ?string $note, array $attrs = []) => Transaction::create([
+            'user_id' => $this->user->id, 'account_id' => $this->account->id, 'type' => 'expense',
+            'amount' => $amount, 'date' => '2026-12-02', 'note' => $note, ...$attrs,
+        ]);
+        $spend(650, 'Nájom');
+        $spend(12, 'Kvety');
+        $before = app(SpendingPlanService::class)->current($this->user->fresh());
+        $this->assertSame([0.0, 662.0], [$before['fixed'], $before['spent']]);
+
+        $sub = Subscription::create([
+            'user_id' => $this->user->id, 'account_id' => $this->account->id, 'name' => 'Nájom', 'amount' => 650,
+            'cycle' => 'monthly', 'next_payment' => '2027-01-02', 'color' => '#e8544e',
+        ]);
+        $after = app(SpendingPlanService::class)->current($this->user->fresh());
+
+        $this->assertSame([650.0, 12.0], [$after['fixed'], $after['spent']]);
+        $this->assertSame($before['safeToSpend'], $after['safeToSpend']);
+
+        // predplatné zakryje len jednu platbu a iná suma pod tým istým menom je iný nákup
+        $spend(650, 'Nájom');
+        $spend(80, 'Nájom — vyúčtovanie');
+        $this->assertSame(742.0, app(SpendingPlanService::class)->current($this->user->fresh())['spent']);
+
+        // keď ho tento mesiac zaúčtovala appka, ručné platby sú navyše
+        $spend(650, 'Nájom', ['source' => 'subscription', 'source_id' => $sub->id]);
+        $this->assertSame(1392.0, app(SpendingPlanService::class)->current($this->user->fresh())['spent']);
+    }
+
     public function test_fixed_payments_do_not_inflate_the_projected_pace(): void
     {
         $today = CarbonImmutable::today();

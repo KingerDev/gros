@@ -162,6 +162,40 @@ class AnalyticsPeriodTest extends TestCase
         $this->assertTrue($texts->contains(fn ($t) => str_contains($t, '€90.00')), $texts->implode(' | '));
     }
 
+    /** Rozbehnutý mesiac proti celým mesiacom by vždy vyšiel ako úspora. */
+    public function test_a_running_month_is_compared_with_the_same_days_of_earlier_months(): void
+    {
+        $this->travelTo('2026-12-15 12:00');
+        foreach (['2026-09', '2026-10', '2026-11', '2026-12'] as $ym) {
+            $this->txn(['amount' => 100, 'date' => "{$ym}-10"]);
+            $this->txn(['amount' => 100, 'date' => "{$ym}-20"]);
+        }
+        $texts = fn (string $ym) => collect($this->analytics->insights($this->user, $this->month($ym)))->pluck('text')->implode(' | ');
+
+        $this->assertStringNotContainsString('než', $texts('2026-12'));
+
+        $this->txn(['amount' => 50, 'date' => '2026-12-12']);
+        $this->assertStringContainsString('zatiaľ si minul o 50 % viac než zvyčajne do tohto dňa', $texts('2026-12'));
+
+        // uzavretý mesiac sa porovnáva s celými
+        $this->txn(['amount' => 100, 'date' => '2026-11-25']);
+        $this->assertStringContainsString('než býva priemer', $texts('2026-11'));
+    }
+
+    public function test_insights_leave_loan_payments_out_of_the_top_category(): void
+    {
+        $lease = Category::create(['user_id' => $this->user->id, 'name' => 'Lízing', 'type' => 'expense', 'color' => '#6c5ce7', 'icon' => 'car', 'position' => 3]);
+        $this->user->loans()->create(['kind' => 'owe', 'name' => 'Lízing', 'category_id' => $lease->id, 'balance' => 8000, 'principal' => 9000, 'payment' => 400, 'rate' => 0, 'next_payment' => '2026-06-05', 'color' => '#4c8dff']);
+        $this->txn(['amount' => 400, 'category_id' => $lease->id, 'source' => 'loan', 'date' => '2026-05-05']);
+        $this->txn(['amount' => 400, 'category_id' => $lease->id, 'note' => 'ručne zapísaná', 'date' => '2026-05-06']);
+        $this->txn(['amount' => 90, 'date' => '2026-05-10', 'note' => 'Slovnaft']);
+
+        $texts = collect($this->analytics->insights($this->user, $this->month('2026-05')))->pluck('text');
+
+        $this->assertTrue($texts->contains('Máj 2026 · okrem splátok najviac išlo na „Pohonné hmoty" — 90,00 €.'), $texts->implode(' | '));
+        $this->assertTrue($texts->contains('Máj 2026 · okrem splátok najväčší výdavok: „Slovnaft" 90,00 €.'), $texts->implode(' | '));
+    }
+
     public function test_insights_are_empty_for_a_period_without_transactions(): void
     {
         $this->txn(['amount' => 90, 'date' => CarbonImmutable::parse('2026-05-10')->toDateString()]);

@@ -16,7 +16,8 @@ import type { CoinFaces } from '@/lib/coin';
 import { rangeChangeLabel } from '@/lib/gros';
 import type { WrappedResolution } from '@/lib/wrapped';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { CircleCheck, Info, TriangleAlert } from 'lucide-vue-next';
+import { useLocalStorage } from '@vueuse/core';
+import { CircleCheck, Repeat, Tag, TrendingUp, TriangleAlert, X } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
 interface UpcomingItem {
@@ -60,10 +61,30 @@ interface Goal {
     color: string;
     deadline: string | null;
 }
-interface Insight {
-    tone: string;
-    text: string;
-}
+/** Na čo sa pozrieť: čísla zo servera, vety sa skladajú tu. */
+type Attention = { key: string } & (
+    | { kind: 'short'; name: string; date: string; account_id: number; account: string; balance: number; due: number; missing: number }
+    | {
+          kind: 'pace';
+          category_id: number;
+          month: string;
+          day: number;
+          spent: number;
+          usual: number;
+          skipped: number;
+          top: { name: string; amount: number }[];
+      }
+    | { kind: 'price'; name: string; category_id: number | null; date: string; amount: number; before: number }
+    | {
+          kind: 'regular';
+          name: string;
+          amount: number;
+          count: number;
+          next: string;
+          category_id: number | null;
+          account_id: number | null;
+      }
+);
 interface Plan {
     configured: boolean;
     incomeIsEstimate: boolean;
@@ -103,17 +124,7 @@ const props = defineProps<{
     netWorthRange: number;
     netWorthLoans: { name: string; date: string }[];
     reserve: { essential: number; months: number | null; target_months: number; gap: number; progress_pct: number; has_data: boolean };
-    anomalies: {
-        id: number;
-        date: string;
-        note: string | null;
-        amount: number;
-        category: string | null;
-        color: string | null;
-        usual: number;
-        times: number;
-    }[];
-    insights: Insight[];
+    attention: Attention[];
     flow: FlowMonth[];
     portfolio: { value: number; cost: number; gain: number; pct: number };
     upcoming: { items: UpcomingItem[]; count: number; total: number; days: number };
@@ -124,7 +135,7 @@ const props = defineProps<{
     resolutions: { year: number; items: WrappedResolution[] } | null;
 }>();
 
-const { eur, eurS, num, primary, settings, catColor, budgetName, formatDate, masked } = useGros();
+const { eur, eurS, num, primary, settings, catName, catColor, budgetName, formatDate } = useGros();
 
 // rozpočty a ciele sú na širokej obrazovke v pravom paneli layoutu
 const { docked } = useFocusPanel();
@@ -339,19 +350,92 @@ const flowFigures = computed(() => {
 const flowRate = computed(() => (flowShown.value.income > 0 ? Math.round((flowShown.value.saved / flowShown.value.income) * 100) : null));
 
 // ── Na čo sa pozrieť ─────────────────────────────────────────────────────
-/**
- * Postrehy a nezvyčajné výdavky v jednom zozname — spolu najviac tri,
- * aby blok upozorňoval, nie aby sa z neho stal ďalší report.
- */
-// texty postrehov skladá server aj so sumami — pri skrytých sumách ich zakryť
-const attention = computed(() => {
-    const items: ({ kind: 'insight'; tone: string; text: string } | { kind: 'anomaly'; a: (typeof props.anomalies)[number] })[] = [
-        ...props.insights.map((i) => ({ kind: 'insight' as const, tone: i.tone, text: masked(i.text) })),
-        ...props.anomalies.map((a) => ({ kind: 'anomaly' as const, a })),
-    ];
-    return items.slice(0, 3);
+// Len veci, s ktorými sa dá niečo urobiť; najviac tri, aby karta upozorňovala
+// a nestal sa z nej ďalší report. Skryté sa pamätá v prehliadači.
+const hidden = useLocalStorage<string[]>('gros_attention_hidden', []);
+function hide(key: string) {
+    hidden.value = [...hidden.value, key].slice(-60);
+}
+const dayMonth = (iso: string) => `${Number(iso.slice(8, 10))}. ${Number(iso.slice(5, 7))}.`;
+const search = (params: Record<string, string>) => `/transactions?${new URLSearchParams(params)}`;
+
+interface Note {
+    key: string;
+    icon: typeof Tag;
+    tone: 'bad' | 'warn' | 'info';
+    name: string;
+    text: string;
+    detail: string;
+    side: string;
+    href: string;
+}
+function noteOf(a: Attention): Note {
+    if (a.kind === 'short') {
+        return {
+            key: a.key,
+            icon: TriangleAlert,
+            tone: 'bad',
+            name: a.name,
+            text: `${dayMonth(a.date)} nebude z čoho zaplatiť`,
+            detail: `Na účte ${a.account} je ${eurS(a.balance)}, do toho dňa z neho odíde ${eur(a.due)}`,
+            side: `chýba ${eur(a.missing)}`,
+            href: `/accounts/${a.account_id}`,
+        };
+    }
+    if (a.kind === 'pace') {
+        const name = catName(a.category_id);
+        // keď je to celé z jedného miesta, sumu by len zopakovalo
+        const top = a.top.length > 1;
+        const parts = [
+            top ? `Najviac ${a.top.map((t) => `${t.name} ${eur(t.amount)}`).join(' a ')}` : '',
+            a.skipped > 0 ? `${top ? 'bez' : 'Bez'} veľkých nákupov za ${eur(a.skipped)}` : '',
+        ];
+        return {
+            key: a.key,
+            icon: TrendingUp,
+            tone: 'warn',
+            name,
+            text: `${eur(a.spent)}, do ${a.day}. dňa to býva ${eur(a.usual)}`,
+            detail: parts.filter(Boolean).join(', '),
+            side: signed(a.spent - a.usual),
+            href: search({ period: 'month', ref: a.month, q: name }),
+        };
+    }
+    if (a.kind === 'price') {
+        return {
+            key: a.key,
+            icon: Tag,
+            tone: 'warn',
+            name: a.name,
+            text: `${eur(a.amount)}, doteraz ${eur(a.before)}`,
+            detail: `Zaplatené ${dayMonth(a.date)}, za rok to bude o ${eur((a.amount - a.before) * 12)} viac`,
+            side: signed(a.amount - a.before),
+            href: search({ period: 'all', q: a.name }),
+        };
+    }
+    const add = new URLSearchParams({ add: a.name, amount: String(a.amount), next: a.next });
+    if (a.category_id) add.set('category', String(a.category_id));
+    if (a.account_id) add.set('account', String(a.account_id));
+    return {
+        key: a.key,
+        icon: Repeat,
+        tone: 'info',
+        name: a.name,
+        text: `${eur(a.amount)} každý mesiac, nie je v Predplatnom`,
+        detail: `${a.count} ${a.count < 5 ? 'platby' : 'platieb'} po sebe. Keď ju pridáš, plán s ňou bude rátať dopredu`,
+        side: 'Pridať',
+        href: `/subscriptions?${add}`,
+    };
+}
+const notes = computed(() => {
+    const open = props.attention.filter((a) => !hidden.value.includes(a.key));
+    // pravidelných platieb mimo Predplatného býva viac — stačí po jednej, od najväčšej
+    const regular = open.find((a) => a.kind === 'regular');
+    return open
+        .filter((a) => a.kind !== 'regular' || a === regular)
+        .slice(0, 3)
+        .map(noteOf);
 });
-const toneIcon: Record<string, typeof Info> = { good: CircleCheck, warn: TriangleAlert, info: Info };
 
 // ── Platby a rezerva ─────────────────────────────────────────────────────
 const upcomingAfter = computed(() => props.stats.cash - props.upcoming.total);
@@ -530,7 +614,7 @@ function goalPct(g: Goal): number {
                 </div>
 
                 <!-- Príjmy a výdavky -->
-                <section class="card flow" :class="{ alone: !attention.length }">
+                <section class="card flow" :class="{ alone: !notes.length }">
                     <header class="head">
                         <h2 class="font-display">Príjmy a výdavky</h2>
                         <span>{{ flowShown.label }}</span>
@@ -572,25 +656,21 @@ function goalPct(g: Goal): number {
                 </section>
 
                 <!-- Na čo sa pozrieť -->
-                <section v-if="attention.length" class="card notes">
+                <section v-if="notes.length" class="card notes">
                     <header class="head"><h2 class="font-display">Na čo sa pozrieť</h2></header>
                     <ul>
-                        <li v-for="(item, i) in attention" :key="i">
-                            <template v-if="item.kind === 'insight'">
-                                <component :is="toneIcon[item.tone] ?? Info" :size="18" :stroke-width="2.1" :class="item.tone" />
-                                <p>{{ item.text }}</p>
-                            </template>
-                            <template v-else>
-                                <TriangleAlert :size="18" :stroke-width="2.1" class="warn" />
+                        <li v-for="n in notes" :key="n.key">
+                            <Link :href="n.href">
+                                <component :is="n.icon" :size="18" :stroke-width="2.1" :class="n.tone" />
                                 <p>
-                                    <b>{{ item.a.note || item.a.category || 'Bez popisu' }}</b> za {{ eur(item.a.amount) }}, bežne
-                                    {{ eur(item.a.usual) }}
-                                    <small
-                                        >{{ formatDate(item.a.date) }}<template v-if="item.a.category"> · {{ item.a.category }}</template></small
-                                    >
+                                    <b>{{ n.name }}</b> {{ n.text }}
+                                    <small v-if="n.detail">{{ n.detail }}</small>
                                 </p>
-                                <strong>{{ num(item.a.times, 1) }}×</strong>
-                            </template>
+                                <strong :class="n.tone">{{ n.side }}</strong>
+                            </Link>
+                            <button type="button" :aria-label="`Skryť: ${n.name}`" title="Skryť" @click="hide(n.key)">
+                                <X :size="15" :stroke-width="2.2" />
+                            </button>
                         </li>
                     </ul>
                 </section>
@@ -1082,12 +1162,19 @@ a.row:hover > span {
 }
 .notes li {
     display: flex;
-    gap: 12px;
-    padding: 13px 0;
+    align-items: flex-start;
+    gap: 4px;
     line-height: 1.5;
 }
 .notes li + li {
     border-top: 1px solid var(--g-line);
+}
+.notes li a {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 12px;
+    padding: 13px 0;
 }
 .notes li svg {
     flex-shrink: 0;
@@ -1096,16 +1183,37 @@ a.row:hover > span {
 .notes li p {
     flex: 1;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 .notes li b {
     font-weight: 600;
+}
+.notes li a:hover b {
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 .notes li small {
     display: block;
 }
 .notes li strong {
     font-weight: 600;
-    color: var(--g-warn);
+    white-space: nowrap;
+}
+.notes li button {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    margin: 8px -9px 0 0;
+    border-radius: 9px;
+    color: var(--g-ink-3);
+}
+.notes li button:hover {
+    background: var(--g-raise);
+    color: var(--g-ink);
+}
+.notes li button svg {
+    margin: 0;
 }
 
 /* rezerva */

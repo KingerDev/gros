@@ -19,10 +19,12 @@ interface AccountOption {
     name: string;
 }
 
-const props = defineProps<{ subscription?: SubEdit | null; accounts: AccountOption[] }>();
+/** `prefill`: nové predplatné z pravidelnej platby, na ktorú upozornil prehľad. */
+const props = defineProps<{ subscription?: SubEdit | null; prefill?: Omit<SubEdit, 'id'> | null; accounts: AccountOption[] }>();
 const emit = defineEmits<{ close: [] }>();
 
 const editing = computed(() => !!props.subscription);
+const start = props.subscription ?? props.prefill;
 const cycles = [
     { value: 'monthly', label: 'Mesačne' },
     { value: 'yearly', label: 'Ročne' },
@@ -36,12 +38,12 @@ const form = useForm<{
     account_id: number | null;
     category_id: number | null;
 }>({
-    name: props.subscription?.name ?? '',
-    amount: props.subscription ? String(props.subscription.amount).replace('.', ',') : '',
-    cycle: props.subscription?.cycle ?? 'monthly',
-    next_payment: props.subscription?.next_payment?.slice(0, 10) ?? new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-    account_id: props.subscription?.account_id ?? props.accounts[0]?.id ?? null,
-    category_id: props.subscription?.category_id ?? null,
+    name: start?.name ?? '',
+    amount: start ? String(start.amount).replace('.', ',') : '',
+    cycle: start?.cycle ?? 'monthly',
+    next_payment: start?.next_payment?.slice(0, 10) ?? new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    account_id: start?.account_id ?? props.accounts[0]?.id ?? null,
+    category_id: start?.category_id ?? null,
 });
 
 function submit() {

@@ -108,6 +108,26 @@ class ExpenseClassifier
     }
 
     /**
+     * Vyradí splátky vlastných úverov: tie, čo účtuje appka, aj ručne zapísané
+     * (kategória úveru a presná výška splátky). Pre otázky typu „kam išlo
+     * najviac", kde by splátka vyhrala každý mesiac a nič by nepovedala.
+     *
+     * @param  Builder|\Illuminate\Database\Query\Builder  $query
+     */
+    public function excludeLoanPayments($query, User $user)
+    {
+        $query->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'loan'));
+
+        foreach ($user->loans()->where('kind', 'owe')->whereNotNull('category_id')->where('payment', '>', 0)->get(['category_id', 'payment']) as $loan) {
+            $query->where(fn ($q) => $q->whereNull('category_id')
+                ->orWhere('category_id', '!=', $loan->category_id)
+                ->orWhere('amount', '!=', (float) $loan->payment));
+        }
+
+        return $query;
+    }
+
+    /**
      * Nájde výdavky, ktoré sa zjavne nebudú opakovať.
      *
      * Výdavky priradené k udalosti (dovolenka a pod.) sú jednorazové vždy —

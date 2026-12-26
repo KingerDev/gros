@@ -9,7 +9,7 @@ import GrosLayout from '@/layouts/GrosLayout.vue';
 import { daysBetween, parseDay, today } from '@/lib/days';
 import { isoDate } from '@/lib/quickEntry';
 import { Head, router } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 
 interface Subscription {
     id: number;
@@ -98,8 +98,28 @@ function when(iso: string): string {
 
 const modalOpen = ref(false);
 const editSub = ref<Subscription | null>(null);
+
+// Z prehľadu („nie je v Predplatnom") príde platba v adrese: otvorí sa
+// predvyplnené nové predplatné a adresa sa vyčistí, aby ho obnovenie stránky nepridalo znova.
+const prefill = ref<Omit<Subscription, 'id' | 'color'> | null>(null);
+const params = new URLSearchParams(window.location.search);
+if (params.get('add')) {
+    const id = (key: string) => Number(params.get(key)) || null;
+    const account = id('account');
+    prefill.value = {
+        name: params.get('add')!,
+        amount: Number(params.get('amount')) || 0,
+        cycle: 'monthly',
+        next_payment: /^\d{4}-\d{2}-\d{2}$/.test(params.get('next') ?? '') ? params.get('next')! : today(),
+        account_id: props.accounts.some((a) => a.id === account) ? account : null,
+        category_id: id('category'),
+    };
+    modalOpen.value = true;
+    onMounted(() => router.replace({ url: '/subscriptions', preserveState: true, preserveScroll: true }));
+}
 function openNew() {
     editSub.value = null;
+    prefill.value = null;
     modalOpen.value = true;
 }
 function openEdit(s: Subscription) {
@@ -178,7 +198,7 @@ function cancel(s: Subscription) {
             </div>
         </div>
 
-        <SubscriptionModal v-if="modalOpen" :subscription="editSub" :accounts="accounts" @close="modalOpen = false" />
+        <SubscriptionModal v-if="modalOpen" :subscription="editSub" :prefill="prefill" :accounts="accounts" @close="modalOpen = false" />
     </GrosLayout>
 </template>
 

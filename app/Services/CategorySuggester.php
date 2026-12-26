@@ -117,8 +117,18 @@ class CategorySuggester
             ->all();
     }
 
+    /** Či dva názvy hovoria o tom istom: „Netflix" a „NETFLIX Premium". */
+    public function sameName(?string $a, ?string $b): bool
+    {
+        [$a, $b] = [$this->key($a), $this->key($b)];
+
+        // krátke („O2" → „o") musia sedieť celé, inak by sa našli v čomkoľvek
+        return ($a !== '' && $a === $b)
+            || (min(strlen($a), strlen($b)) >= self::MIN_WORD && (str_contains($a, $b) || str_contains($b, $a)));
+    }
+
     /** Porovnávací tvar poznámky: malé písmená, bez diakritiky, čísel a interpunkcie. */
-    protected function key(?string $note): string
+    public function key(?string $note): string
     {
         $s = mb_strtolower(trim((string) $note));
         $s = transliterator_transliterate('Any-Latin; Latin-ASCII', $s) ?: $s;

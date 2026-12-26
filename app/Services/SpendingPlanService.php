@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 
 /**
  * Mesačný plán míňania ("koľko môžem ešte minúť") + projekcia tempa.
@@ -11,7 +13,10 @@ use Carbon\CarbonImmutable;
  */
 class SpendingPlanService
 {
-    public function __construct(protected ExpenseClassifier $classifier) {}
+    public function __construct(
+        protected ExpenseClassifier $classifier,
+        protected CategorySuggester $suggester,
+    ) {}
 
     /** @return array<string, mixed> */
     public function current(User $user): array
@@ -39,7 +44,8 @@ class SpendingPlanService
             ->where('type', 'expense')
             ->where(fn ($q) => $q->whereNull('source')->orWhereNotIn('source', ['subscription', 'loan']))
             ->whereDate('date', '>=', $monthStart->toDateString())->whereDate('date', '<=', $monthEnd->toDateString())
-            ->get(['event_id', 'amount', 'refunded_amount']);
+            ->get(['id', 'event_id', 'category_id', 'note', 'amount', 'refunded_amount']);
+        $rows = $rows->whereNotIn('id', $this->subscriptionsPaidByHand($user, $rows, $monthStart, $monthEnd));
         $spent = (float) $rows->sum('net_amount');
         $eventSpent = (float) $rows->whereNotNull('event_id')->sum('net_amount');
 
@@ -74,6 +80,37 @@ class SpendingPlanService
             'monthLabel' => __('gros.months')[(int) $today->month].' '.$today->year,
             'estimateSuggestion' => round($this->estimatedMonthlyIncome($user), 2),
         ];
+    }
+
+    /**
+     * Predplatné, ktoré si tento mesiac zapísal ručne — nemá automatickú platbu
+     * alebo si ho do Predplatného pridal až po zaplatení. Je už vo $fixed, takže
+     * ako ručný výdavok by sa odrátalo druhýkrát. Každé predplatné zakryje
+     * nanajvýš jednu platbu, a len keď ju tento mesiac nezaúčtovala appka.
+     *
+     * @param  Collection<int, Transaction>  $rows
+     * @return list<int>
+     */
+    protected function subscriptionsPaidByHand(User $user, Collection $rows, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $posted = $user->transactions()->where('source', 'subscription')
+            ->whereDate('date', '>=', $from->toDateString())->whereDate('date', '<=', $to->toDateString())
+            ->pluck('source_id');
+
+        $ids = [];
+        foreach ($user->subscriptions()->whereNotIn('id', $posted->filter())->get(['id', 'name', 'amount', 'category_id']) as $s) {
+            $price = (float) $s->amount;
+            $match = $rows->first(fn ($t) => ! in_array($t->id, $ids, true) && (
+                trim((string) $t->note) === ''
+                    ? $t->category_id !== null && $t->category_id === $s->category_id && abs($t->net_amount - $price) < 0.005
+                    : abs($t->net_amount - $price) <= $price * 0.1 && $this->suggester->sameName($t->note, $s->name)
+            ));
+            if ($match) {
+                $ids[] = $match->id;
+            }
+        }
+
+        return $ids;
     }
 
     /** Fixné mesačné náklady = predplatné (normalizované na mesiac) + splátky úverov (dlžím). */

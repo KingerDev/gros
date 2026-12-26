@@ -408,7 +408,7 @@ class AnalyticsService
             ->with('event:id,name')
             ->get(['event_id', 'amount', 'refunded_amount'])
             ->groupBy('event_id');
-        $eventTotal = (float) $events->flatten()->sum('net_amount');
+        $hasEvents = $events->isNotEmpty();
 
         foreach ($events as $rows) {
             $out[] = [
@@ -417,41 +417,50 @@ class AnalyticsService
             ];
         }
 
-        // Priemer bežných výdavkov za tri predchádzajúce rovnako dlhé obdobia
-        $routine = $cur['expense'] - $eventTotal;
+        // Priemer bežných výdavkov za tri predchádzajúce obdobia. Z bežiaceho
+        // obdobia prešla len časť, preto sa aj z predošlých berú len rovnaké dni —
+        // inak by každý rozbehnutý mesiac vyzeral ako úspora.
+        $running = $period->running() && CarbonImmutable::today()->lt($period->to->startOfDay());
+        $routine = $this->rangeTotals($user, $period->soFar(), routineOnly: true)['expense'];
         $before = [];
         $p = $period;
         while (count($before) < 3 && ($p = $p->previous())) {
-            $before[] = $this->rangeTotals($user, $p, routineOnly: true)['expense'];
+            $before[] = $this->rangeTotals($user, $period->sameDaysOf($p), routineOnly: true)['expense'];
         }
         $avg = $before ? array_sum($before) / count($before) : 0;
+        // za pár dní je rozdiel len náhoda, kedy prišiel nájom
+        $tooSoon = $running && $period->from->diffInDays(CarbonImmutable::today()) < Period::SETTLED_UNTIL_DAY;
 
-        if ($avg > 0 && $routine > 0) {
+        if ($avg > 0 && $routine > 0 && ! $tooSoon) {
             $diff = ($routine - $avg) / $avg * 100;
-            $scope = $eventTotal > 0 ? __('gros.insights.without_events') : '';
             if (abs($diff) >= 10) {
                 $out[] = [
                     'tone' => $diff > 0 ? 'warn' : 'good',
-                    'text' => $diff > 0
-                        ? __('gros.insights.more', ['label' => $label, 'scope' => $scope, 'pct' => round($diff)])
-                        : __('gros.insights.less', ['label' => $label, 'scope' => $scope, 'pct' => round(abs($diff))]),
+                    'text' => __('gros.insights.'.($diff > 0 ? 'more' : 'less').($running ? '_so_far' : ''), [
+                        'label' => $label,
+                        'scope' => $hasEvents ? __('gros.insights.without_events') : '',
+                        'pct' => round(abs($diff)),
+                    ]),
                 ];
             }
         }
 
+        // Splátka by najväčšou kategóriou aj výdavkom bola skoro každý mesiac
+        $chosen = fn () => $period->apply($this->classifier->excludeLoanPayments($this->spending($user), $user));
+        $scope = $user->loans()->where('kind', 'owe')->exists() ? __('gros.insights.without_loans') : '';
+
         // Najväčšia kategória obdobia
-        $catRow = $period->apply($this->spending($user)->whereNotNull('category_id'))
+        $catRow = $chosen()->whereNotNull('category_id')
             ->selectRaw('category_id, '.Transaction::netSum('a'))->groupBy('category_id')->orderByDesc('a')->first();
         if ($catRow && ($cat = Category::find($catRow->category_id))) {
-            $out[] = ['tone' => 'info', 'text' => __('gros.insights.top_category', ['label' => $label, 'name' => DefaultCategories::displayName($cat->name, app()->getLocale()), 'amount' => $this->eur($catRow->a)])];
+            $out[] = ['tone' => 'info', 'text' => __('gros.insights.top_category', ['label' => $label, 'scope' => $scope, 'name' => DefaultCategories::displayName($cat->name, app()->getLocale()), 'amount' => $this->eur($catRow->a)])];
         }
 
         // Najväčší jednotlivý výdavok obdobia
-        $big = $period->apply($this->spending($user))
-            ->orderByDesc(Transaction::netExpression())->first();
+        $big = $chosen()->orderByDesc(Transaction::netExpression())->first();
         if ($big) {
             $title = $big->note ?: ($big->category ? DefaultCategories::displayName($big->category->name, app()->getLocale()) : __('gros.insights.expense'));
-            $out[] = ['tone' => 'info', 'text' => __('gros.insights.biggest', ['label' => $label, 'name' => $title, 'amount' => $this->eur($big->net_amount)])];
+            $out[] = ['tone' => 'info', 'text' => __('gros.insights.biggest', ['label' => $label, 'scope' => $scope, 'name' => $title, 'amount' => $this->eur($big->net_amount)])];
         }
 
         if ($cur['income'] > 0) {

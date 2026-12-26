@@ -154,6 +154,20 @@ class PeriodTest extends TestCase
         $this->assertSame('2026-02-28', $prev->to->toDateString());
     }
 
+    public function test_a_running_year_takes_the_same_days_of_an_earlier_year(): void
+    {
+        CarbonImmutable::setTestNow('2028-02-29 10:00');
+        $p = $this->period(['period' => 'year', 'ref' => '2028']);
+
+        $this->assertSame('2027-02-28', $p->sameDaysOf($p->previous())->to->toDateString());
+        $this->assertSame('2028-02-29', $p->soFar()->to->toDateString());
+
+        // uzavretý rok sa nekráti
+        $closed = $this->period(['period' => 'year', 'ref' => '2027']);
+        $this->assertSame('2026-12-31', $closed->sameDaysOf($closed->previous())->to->toDateString());
+        $this->assertSame('2027-12-31', $closed->soFar()->to->toDateString());
+    }
+
     /** Hľadanie z ⌘K otvorí celú históriu, no obdobie na ostatných stránkach nechá. */
     public function test_searching_all_history_does_not_change_the_remembered_period(): void
     {

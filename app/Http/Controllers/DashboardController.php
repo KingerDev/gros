@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Loan;
 use App\Services\AnalyticsService;
-use App\Services\AnomalyDetector;
+use App\Services\AttentionService;
 use App\Services\EmergencyFundService;
 use App\Services\FinanceService;
 use App\Services\NetWorthService;
@@ -24,7 +24,7 @@ class DashboardController extends Controller
         AnalyticsService $analytics,
         SpendingPlanService $plan,
         NetWorthService $netWorth,
-        AnomalyDetector $anomalies,
+        AttentionService $attention,
         EmergencyFundService $fund,
         WrappedService $wrapped,
     ): Response {
@@ -83,9 +83,8 @@ class DashboardController extends Controller
                 ->map(fn ($l) => ['name' => $l->name, 'date' => $l->started_at->toDateString()])->values(),
             // to isté číslo ako na stránke Rezerva — jedna definícia výdavkov
             'reserve' => $this->reserveSummary($fund->forUser($user)),
-            // nezvyčajné výdavky — čisto štatisticky, bez AI
-            'anomalies' => $anomalies->recent($user),
-            'insights' => array_slice($analytics->insights($user, $period), 0, 2),
+            // vždy k dnešku, nie k zvolenému obdobiu — sú to veci, ktoré sa dajú ešte riešiť
+            'attention' => $attention->forUser($user),
             'portfolio' => $portfolio,
             'upcoming' => $finance->upcomingPayments($user, 30),
             'budgets' => $budgets,
