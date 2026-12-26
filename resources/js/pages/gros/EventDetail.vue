@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import Card from '@/components/gros/Card.vue';
-import DonutChart from '@/components/gros/DonutChart.vue';
+import AddButton from '@/components/gros/AddButton.vue';
 import EventAssignModal from '@/components/gros/EventAssignModal.vue';
 import EventModal from '@/components/gros/EventModal.vue';
+import LedgerDays from '@/components/gros/LedgerDays.vue';
 import MonthlyBars from '@/components/gros/MonthlyBars.vue';
-import ProgressBar from '@/components/gros/ProgressBar.vue';
-import StatCard from '@/components/gros/StatCard.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import TxnTags from '@/components/gros/TxnTags.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import { dayName } from '@/lib/days';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { ChevronDown, ChevronLeft, Pencil, X } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
 
 interface EventCard {
     id: number;
@@ -63,17 +63,17 @@ const props = defineProps<{
     accounts: { id: number; name: string }[];
 }>();
 
-const { eur, num, primary, primarySoft, catName, catColor, catGlyph, hexToRgba, formatDate, formatRange } = useGros();
+const { eur, catName, catColor, catGlyph, formatRange, inkOf, tintOf } = useGros();
 
 const showEdit = ref(false);
 const showAssign = ref(false);
 const editTxn = ref<Txn | null>(null);
 
 const daysLabel = computed(() => (props.event.days === 1 ? 'deň' : props.event.days < 5 ? 'dni' : 'dní'));
-
 const budgetPct = computed(() => (props.event.budget ? (props.total / props.event.budget) * 100 : 0));
 const budgetLeft = computed(() => (props.event.budget ?? 0) - props.total);
 
+const catMax = computed(() => Math.max(1, ...props.byCategory.map((c) => c.amount)));
 const catTotal = computed(() => props.byCategory.reduce((s, c) => s + c.amount, 0) || 1);
 const expandedCats = ref<number[]>([]);
 function toggleCat(id: number) {
@@ -82,15 +82,29 @@ function toggleCat(id: number) {
     else expandedCats.value.push(id);
 }
 
+// ── Dni udalosti: klik na stĺpec nechá v zozname len ten deň ─────────────
+const picked = ref<number | null>(null);
+watch(
+    () => props.byDay,
+    () => (picked.value = null),
+);
 const dayBars = computed(() =>
     props.byDay.map((d) => ({
-        label: d.label,
-        bars: [{ value: d.amount, color: d.date ? props.event.color : hexToRgba(props.event.color, 0.45), title: `${d.label}: ${eur(d.amount)}` }],
+        label: d.date ? `${Number(d.date.slice(8, 10))}. ${Number(d.date.slice(5, 7))}.` : d.label,
+        name: d.date ? dayName(d.date) : d.label === 'Vopred' ? 'Zaplatené vopred' : 'Zaplatené potom',
+        bars: [{ value: d.amount, color: d.date ? 'var(--g-accent)' : 'var(--g-slate)', title: eur(d.amount) }],
     })),
 );
-const busiestDay = computed(() =>
-    props.byDay.filter((d) => d.date).reduce<(typeof props.byDay)[number] | null>((b, d) => (!b || d.amount > b.amount ? d : b), null),
-);
+const shown = computed(() => {
+    const d = picked.value === null ? null : props.byDay[picked.value];
+    if (!d) return props.transactions;
+    return props.transactions.filter((t) => {
+        const on = t.date.slice(0, 10);
+        if (d.date) return on === d.date.slice(0, 10);
+        return d.label === 'Vopred' ? on < props.event.starts_on.slice(0, 10) : on > props.event.ends_on.slice(0, 10);
+    });
+});
+const daySum = (list: Txn[]) => eur(list.filter((t) => !t.excluded_from_analytics).reduce((s, t) => s + t.net_amount, 0));
 
 /** Rozsah pre okno priradenia — aj s položkami zaplatenými vopred alebo potom. */
 const assignRange = computed(() => {
@@ -107,256 +121,122 @@ function removeFromEvent(t: Txn) {
 
 <template>
     <Head :title="event.name" />
-    <GrosLayout :title="event.name" :subtitle="`${formatRange(event.starts_on, event.ends_on)} · ${event.days} ${daysLabel}`">
+    <GrosLayout
+        :title="`${event.icon ? event.icon + ' ' : ''}${event.name}`"
+        :subtitle="`${formatRange(event.starts_on, event.ends_on)}, ${event.days} ${daysLabel}`"
+    >
         <template #action>
-            <button
-                type="button"
-                style="
-                    display: flex;
-                    align-items: center;
-                    gap: 7px;
-                    color: #fff;
-                    font-weight: 700;
-                    font-size: 14px;
-                    padding: 11px 17px;
-                    border-radius: 13px;
-                    white-space: nowrap;
-                "
-                :style="{ background: primary, boxShadow: `0 8px 18px ${primarySoft}` }"
-                @click="showAssign = true"
-            >
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-                    <path d="M12 5v14M5 12h14" />
-                </svg>
-                Transakcie
-            </button>
+            <AddButton label="Vybrať výdavky" @click="showAssign = true" />
         </template>
 
-        <div class="gros-rise">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap">
-                <Link href="/events" style="font-size: 13px; font-weight: 700; color: #9a9cab">← Všetky udalosti</Link>
-                <button
-                    type="button"
-                    style="font-size: 13px; font-weight: 700; color: #61637a; background: #fff; padding: 8px 13px; border-radius: 11px"
-                    @click="showEdit = true"
-                >
-                    Upraviť udalosť
-                </button>
+        <div class="g-page gros-rise">
+            <div class="crumbs">
+                <Link href="/events" class="back"><ChevronLeft :size="17" :stroke-width="2.4" /> Udalosti</Link>
+                <button type="button" class="g-btn" @click="showEdit = true"><Pencil :size="14" :stroke-width="2.2" /> Upraviť udalosť</button>
             </div>
 
-            <!-- Hlavička -->
-            <div
-                style="
-                    border-radius: 22px;
-                    padding: 22px;
-                    color: #fff;
-                    display: flex;
-                    align-items: center;
-                    gap: 16px;
-                    flex-wrap: wrap;
-                    margin-bottom: 14px;
-                "
-                :style="{
-                    background: `linear-gradient(135deg, ${event.color}, ${hexToRgba(event.color, 0.72)})`,
-                    boxShadow: `0 14px 30px ${hexToRgba(event.color, 0.3)}`,
-                }"
-            >
-                <span
-                    style="
-                        width: 58px;
-                        height: 58px;
-                        border-radius: 17px;
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        font-size: 30px;
-                        background: rgba(255, 255, 255, 0.22);
-                        flex-shrink: 0;
-                    "
-                    >{{ event.icon || event.name[0] }}</span
-                >
-                <div style="flex: 1; min-width: 180px">
-                    <div style="font-size: 13px; font-weight: 700; opacity: 0.85">Spolu za udalosť</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 36px; letter-spacing: -1px; line-height: 1.1">{{ eur(total) }}</div>
-                    <div v-if="event.note" style="font-size: 12.5px; font-weight: 600; opacity: 0.85; margin-top: 4px">{{ event.note }}</div>
-                </div>
-            </div>
-
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px">
-                <StatCard label="Na deň" :value="eur(per_day)">
-                    <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 4px">{{ event.days }} {{ daysLabel }}</div>
-                </StatCard>
-                <StatCard label="Transakcie" :value="num(count)">
-                    <div v-if="refunded > 0" style="font-size: 12px; color: #2ba35a; font-weight: 600; margin-top: 4px">
-                        {{ eur(refunded) }} vrátené
-                    </div>
-                    <div v-if="excluded.count" style="font-size: 12px; color: #a06a1e; font-weight: 600; margin-top: 4px">
-                        + {{ excluded.count }} mimo analýzy ({{ eur(excluded.amount) }})
-                    </div>
-                </StatCard>
-                <StatCard v-if="busiestDay && busiestDay.amount > 0" label="Najdrahší deň" :value="eur(busiestDay.amount)">
-                    <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 4px">{{ formatDate(busiestDay.date!) }}</div>
-                </StatCard>
-                <StatCard
-                    v-if="event.budget"
-                    label="Rozpočet"
-                    :value="budgetLeft >= 0 ? eur(budgetLeft) : '− ' + eur(budgetLeft)"
-                    :value-color="budgetLeft >= 0 ? '#20212e' : '#e8544e'"
-                >
-                    <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin: 4px 0 8px">
-                        {{ budgetLeft >= 0 ? 'ostáva' : 'nad rozpočet' }} z {{ eur(event.budget) }}
-                    </div>
-                    <ProgressBar :pct="budgetPct" :color="budgetPct > 100 ? '#e8544e' : event.color" />
-                </StatCard>
-            </div>
-
-            <!-- Prázdna udalosť -->
-            <div
-                v-if="!transactions.length"
-                style="background: #fff; border-radius: 20px; padding: 36px 20px; text-align: center; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)"
-            >
-                <div style="font-size: 30px">🧾</div>
-                <div style="font-size: 15px; font-weight: 800; margin-top: 8px">Priraď výdavky z cesty</div>
-                <div style="font-size: 13px; color: #9a9cab; font-weight: 600; margin-top: 6px; line-height: 1.6">
-                    Ponúkneme ti všetky výdavky z {{ formatRange(event.starts_on, event.ends_on) }} — stačí odškrtnúť tie, ktoré s ňou nesúvisia.
-                </div>
-                <button
-                    type="button"
-                    style="margin-top: 16px; color: #fff; font-weight: 800; font-size: 14px; padding: 12px 20px; border-radius: 13px"
-                    :style="{ background: primary, boxShadow: `0 8px 18px ${primarySoft}` }"
-                    @click="showAssign = true"
-                >
-                    Vybrať transakcie
-                </button>
+            <div v-if="!transactions.length" class="g-card g-empty">
+                <strong>Priraď výdavky</strong>
+                <p>Groš ponúkne všetko z {{ formatRange(event.starts_on, event.ends_on) }}. Stačí odškrtnúť, čo s udalosťou nesúvisí.</p>
+                <button type="button" class="g-btn primary" @click="showAssign = true">Vybrať výdavky</button>
             </div>
 
             <template v-else>
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 14px">
-                    <!-- Podľa kategórie -->
-                    <Card title="Na čo išli peniaze">
-                        <div style="display: flex; align-items: center; gap: 20px; margin-top: 16px; flex-wrap: wrap">
-                            <DonutChart :parts="byCategory.map((c) => ({ color: catColor(c.category_id), value: c.amount }))" :size="130" :inset="22">
-                                <div style="font-size: 11px; color: #9a9cab; font-weight: 700">Spolu</div>
-                                <div class="font-display" style="font-weight: 800; font-size: 15px">{{ eur(total) }}</div>
-                            </DonutChart>
-                            <div style="flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 4px">
-                                <template v-for="c in byCategory" :key="c.category_id">
-                                    <button
-                                        type="button"
-                                        style="
-                                            display: flex;
-                                            align-items: center;
-                                            gap: 9px;
-                                            padding: 6px 4px;
-                                            border-radius: 9px;
-                                            text-align: left;
-                                            width: 100%;
-                                        "
-                                        :style="{ cursor: c.children.length ? 'pointer' : 'default' }"
-                                        @click="c.children.length && toggleCat(c.category_id)"
-                                    >
-                                        <span
-                                            style="width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0"
-                                            :style="{ background: catColor(c.category_id) }"
-                                        ></span>
-                                        <span style="flex: 1; font-size: 13px; font-weight: 700; min-width: 0">
-                                            {{ catName(c.category_id) }}
-                                            <span v-if="c.children.length" style="color: #b0b2bd">{{
-                                                expandedCats.includes(c.category_id) ? '▾' : '▸'
-                                            }}</span>
-                                        </span>
-                                        <span style="font-size: 12px; color: #9a9cab; font-weight: 700"
-                                            >{{ Math.round((c.amount / catTotal) * 100) }} %</span
-                                        >
-                                        <span style="font-size: 13px; font-weight: 800; min-width: 74px; text-align: right">{{ eur(c.amount) }}</span>
-                                    </button>
-                                    <template v-if="expandedCats.includes(c.category_id)">
-                                        <div
-                                            v-for="ch in c.children"
-                                            :key="ch.category_id"
-                                            style="
-                                                display: flex;
-                                                align-items: center;
-                                                gap: 9px;
-                                                padding: 3px 4px 3px 23px;
-                                                font-size: 12.5px;
-                                                font-weight: 600;
-                                                color: #6a6c7a;
-                                            "
-                                        >
-                                            <span style="flex: 1">{{ catName(ch.category_id) }}</span>
-                                            <span style="font-weight: 700">{{ eur(ch.amount) }}</span>
-                                        </div>
-                                    </template>
-                                </template>
+                <div class="g-grid">
+                    <section class="g-card c7">
+                        <p class="g-lead">Spolu</p>
+                        <p class="g-hero">{{ eur(total) }}</p>
+                        <p class="g-note">
+                            {{ eur(per_day) }} na deň<template v-if="refunded > 0">, vrátené {{ eur(refunded) }}</template
+                            ><template v-if="excluded.count">, mimo analýzy ešte {{ eur(excluded.amount) }}</template
+                            >.
+                            <template v-if="event.note">{{ event.note }}</template>
+                        </p>
+
+                        <div v-if="event.budget" class="budget">
+                            <div class="track">
+                                <i
+                                    :style="{
+                                        width: Math.min(100, budgetPct) + '%',
+                                        background: budgetPct > 100 ? 'var(--g-bad-fill)' : 'var(--g-accent)',
+                                    }"
+                                ></i>
                             </div>
+                            <p class="g-note">
+                                <span :class="{ 'g-bad': budgetLeft < 0 }">{{
+                                    budgetLeft >= 0 ? `Z rozpočtu ostáva ${eur(budgetLeft)}` : `${eur(budgetLeft)} nad rozpočet`
+                                }}</span>
+                                <span>{{ eur(event.budget) }}</span>
+                            </p>
                         </div>
-                    </Card>
 
-                    <div style="display: flex; flex-direction: column; gap: 14px">
-                        <!-- Po dňoch -->
-                        <Card v-if="byDay.length" title="Po dňoch">
-                            <div style="margin-top: 16px; overflow-x: auto">
-                                <div :style="{ minWidth: byDay.length > 12 ? byDay.length * 34 + 'px' : 'auto' }">
-                                    <MonthlyBars :items="dayBars" :height="140" :bar-max="26" :rotate-labels="byDay.length > 10" />
-                                </div>
-                            </div>
-                            <div
-                                v-if="byDay.some((d) => !d.date)"
-                                style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 10px; line-height: 1.5"
-                            >
-                                „Vopred" a „Potom" sú výdavky mimo dní udalosti — napríklad letenka alebo ubytovanie zaplatené dopredu.
-                            </div>
-                        </Card>
+                        <MonthlyBars
+                            v-if="byDay.length > 1"
+                            style="margin-top: 44px"
+                            :items="dayBars"
+                            :height="170"
+                            :bar-max="34"
+                            :active="picked"
+                            pickable
+                            @pick="picked = picked === $event ? null : $event"
+                        />
+                    </section>
 
-                        <!-- Podľa účtu -->
-                        <Card v-if="byAccount.length > 1" title="Z ktorého účtu">
-                            <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 14px">
-                                <div v-for="a in byAccount" :key="a.account_id">
-                                    <div style="display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin-bottom: 5px">
-                                        <span>{{ a.name }}</span
-                                        ><span>{{ eur(a.amount) }}</span>
-                                    </div>
-                                    <ProgressBar :pct="(a.amount / (total || 1)) * 100" :color="a.color" :height="7" />
-                                </div>
-                            </div>
-                        </Card>
-                    </div>
+                    <section class="g-card c5">
+                        <div class="g-head"><h2>Na čo to išlo</h2></div>
+                        <ul class="cats">
+                            <li v-for="c in byCategory" :key="c.category_id">
+                                <component
+                                    :is="c.children.length ? 'button' : 'div'"
+                                    :type="c.children.length ? 'button' : undefined"
+                                    class="cat"
+                                    :aria-expanded="c.children.length ? expandedCats.includes(c.category_id) : undefined"
+                                    @click="c.children.length && toggleCat(c.category_id)"
+                                >
+                                    <span>
+                                        {{ catName(c.category_id) }}
+                                        <ChevronDown v-if="c.children.length" :size="14" :class="{ up: expandedCats.includes(c.category_id) }" />
+                                    </span>
+                                    <span class="pct">{{ Math.round((c.amount / catTotal) * 100) }} %</span>
+                                    <b>{{ eur(c.amount) }}</b>
+                                    <span class="track"
+                                        ><i :style="{ width: (c.amount / catMax) * 100 + '%', background: catColor(c.category_id) }"></i
+                                    ></span>
+                                </component>
+                                <p v-for="ch in expandedCats.includes(c.category_id) ? c.children : []" :key="ch.category_id" class="child">
+                                    <span>{{ catName(ch.category_id) }}</span
+                                    ><span>{{ eur(ch.amount) }}</span>
+                                </p>
+                            </li>
+                        </ul>
+                        <template v-if="byAccount.length > 1">
+                            <h3>Z ktorého účtu</h3>
+                            <p v-for="a in byAccount" :key="a.account_id" class="child flat">
+                                <span>{{ a.name }}</span
+                                ><span>{{ eur(a.amount) }}</span>
+                            </p>
+                        </template>
+                    </section>
                 </div>
 
-                <!-- Transakcie -->
-                <div style="background: #fff; border-radius: 20px; padding: 8px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 6px">
-                        <div class="font-display" style="font-weight: 700; font-size: 17px">Transakcie</div>
-                        <button type="button" style="font-size: 12.5px; font-weight: 700; color: #9a9cab" @click="showAssign = true">
-                            Pridať / odobrať →
-                        </button>
-                    </div>
+                <p v-if="picked !== null" class="g-note filter">
+                    {{ dayBars[picked].name }}. <button type="button" class="g-textlink" @click="picked = null">Ukázať všetky dni</button>
+                </p>
+                <LedgerDays v-slot="{ item: t }" :items="shown" :total="daySum">
                     <div
-                        v-for="t in transactions"
-                        :key="t.id"
-                        style="display: flex; align-items: center; gap: 13px; padding: 12px 14px; border-radius: 14px; cursor: pointer"
-                        :style="{ opacity: t.excluded_from_analytics ? 0.6 : 1 }"
+                        class="g-row click"
+                        :class="{ faded: t.excluded_from_analytics }"
+                        role="button"
+                        tabindex="0"
                         @click="editTxn = t"
+                        @keydown.enter.self="editTxn = t"
                     >
-                        <span
-                            style="
-                                width: 40px;
-                                height: 40px;
-                                border-radius: 12px;
-                                display: flex;
-                                align-items: center;
-                                justify-content: center;
-                                font-weight: 800;
-                                font-size: 16px;
-                                flex-shrink: 0;
-                            "
-                            :style="{ background: hexToRgba(catColor(t.category_id), 0.14), color: catColor(t.category_id) }"
-                            >{{ catGlyph(t.category_id) }}</span
-                        >
-                        <div style="flex: 1; min-width: 0">
-                            <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap">
-                                <span style="font-size: 14px; font-weight: 700">{{ t.note || catName(t.category_id) }}</span>
+                        <span class="g-avatar" :style="{ background: tintOf(catColor(t.category_id)), color: inkOf(catColor(t.category_id)) }">{{
+                            catGlyph(t.category_id)
+                        }}</span>
+                        <div class="grow">
+                            <div class="title">
+                                <span class="name">{{ t.note || catName(t.category_id) }}</span>
                                 <TxnTags
                                     :source="t.source"
                                     :excluded="t.excluded_from_analytics"
@@ -365,40 +245,20 @@ function removeFromEvent(t: Txn) {
                                     :amount="Number(t.amount)"
                                 />
                             </div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 500">
-                                {{ catName(t.category_id) }} · {{ t.account?.name ?? '—' }} · {{ formatDate(t.date) }}
-                            </div>
+                            <div class="sub">{{ t.note ? catName(t.category_id) + ' · ' : '' }}{{ t.account?.name ?? '—' }}</div>
                         </div>
-                        <div style="font-size: 14.5px; font-weight: 800; white-space: nowrap; color: #e8544e">− {{ eur(t.net_amount) }}</div>
                         <button
                             type="button"
-                            style="
-                                width: 32px;
-                                height: 32px;
-                                border-radius: 10px;
-                                display: flex;
-                                align-items: center;
-                                justify-content: center;
-                                flex-shrink: 0;
-                                color: #c4c2ba;
-                            "
+                            class="g-icon-btn"
                             title="Vybrať z udalosti (transakcia ostane)"
+                            aria-label="Vybrať z udalosti"
                             @click.stop="removeFromEvent(t)"
                         >
-                            <svg
-                                width="15"
-                                height="15"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2.4"
-                                stroke-linecap="round"
-                            >
-                                <path d="M6 6l12 12M18 6L6 18" />
-                            </svg>
+                            <X :size="16" :stroke-width="2.2" />
                         </button>
+                        <div class="sum">−{{ eur(t.net_amount) }}</div>
                     </div>
-                </div>
+                </LedgerDays>
             </template>
         </div>
 
@@ -414,3 +274,113 @@ function removeFromEvent(t: Txn) {
         <TransactionModal v-if="editTxn" :accounts="accounts" :transaction="editTxn" @close="editTxn = null" />
     </GrosLayout>
 </template>
+
+<style scoped>
+.crumbs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+.back {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 8px 6px 0;
+    color: var(--g-ink-2);
+    font-weight: 600;
+}
+.back:hover {
+    color: var(--g-ink);
+}
+.budget {
+    margin-top: 16px;
+}
+.budget .g-note {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 7px;
+}
+.track {
+    display: block;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--g-track);
+}
+.track i {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+}
+.cats {
+    display: grid;
+    gap: 14px;
+    margin-top: 18px;
+}
+.cat {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 0 12px;
+    width: 100%;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
+.cat .track {
+    grid-column: 1 / -1;
+    height: 6px;
+    margin-top: 7px;
+}
+.cat svg {
+    display: inline;
+    color: var(--g-ink-3);
+    transition: transform 0.15s;
+}
+.cat svg.up {
+    transform: rotate(180deg);
+}
+.cat .pct {
+    color: var(--g-ink-3);
+}
+b {
+    font-weight: 600;
+}
+.child {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 0 0 14px;
+    font-size: 13px;
+    color: var(--g-ink-2);
+}
+.child.flat {
+    padding-left: 0;
+}
+h3 {
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px solid var(--g-line);
+    font-size: 13px;
+    font-weight: 600;
+}
+.filter {
+    margin: 16px 4px 0;
+}
+.title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 8px;
+}
+.faded {
+    opacity: 0.55;
+}
+@media (hover: hover) {
+    .g-row .g-icon-btn {
+        opacity: 0;
+    }
+    .g-row:hover .g-icon-btn,
+    .g-row:focus-within .g-icon-btn {
+        opacity: 1;
+    }
+}
+</style>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import Modal from '@/components/gros/Modal.vue';
+import MonthlyBars from '@/components/gros/MonthlyBars.vue';
 import { useGros } from '@/composables/useGros';
 import { computed, onMounted, ref } from 'vue';
 
 const props = defineProps<{ categoryId: number; name: string }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { eur, catColor, catName, catGlyph, hexToRgba, formatDate } = useGros();
+const { eur, catColor, catName, formatDate } = useGros();
 
 interface Detail {
     monthly: { label: string; amount: number; current: boolean }[];
@@ -22,13 +23,22 @@ const data = ref<Detail | null>(null);
 const loading = ref(true);
 
 const color = computed(() => catColor(props.categoryId));
-const trendMax = computed(() => Math.max(1, ...(data.value?.monthly.map((m) => m.amount) ?? [1])));
 // Pri „Celé obdobie" nie je čo zvýrazňovať — všetky mesiace patria do výberu
 const highlight = computed(() => !!data.value?.monthly.some((m) => m.current));
+const months = computed(() =>
+    (data.value?.monthly ?? []).map((m) => ({
+        label: m.label,
+        name: m.label,
+        bars: [{ value: m.amount, color: !highlight.value || m.current ? color.value : 'var(--g-slate)', title: eur(m.amount) }],
+    })),
+);
 
 onMounted(async () => {
     try {
-        const r = await fetch(`/analytics/category?category_id=${props.categoryId}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+        const r = await fetch(`/analytics/category?category_id=${props.categoryId}`, {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+        });
         data.value = await r.json();
     } finally {
         loading.value = false;
@@ -37,48 +47,45 @@ onMounted(async () => {
 </script>
 
 <template>
-    <Modal :title="name" @close="emit('close')">
-        <div style="display: flex; align-items: center; gap: 12px; margin-top: -8px; margin-bottom: 16px">
-            <span style="width: 44px; height: 44px; border-radius: 13px; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0" :style="{ background: hexToRgba(color, 0.16), color }">{{ catGlyph(categoryId) }}</span>
-            <div v-if="data" style="display: flex; gap: 18px">
-                <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">{{ data.periodLabel }}</div><div class="font-display" style="font-size: 18px; font-weight: 800">{{ eur(data.total) }}</div></div>
-                <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Počet</div><div class="font-display" style="font-size: 18px; font-weight: 800">{{ data.count }}</div></div>
-                <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Priemer</div><div class="font-display" style="font-size: 18px; font-weight: 800">{{ eur(data.avg) }}</div></div>
-            </div>
-        </div>
+    <Modal wide :title="name" @close="emit('close')">
+        <p v-if="loading" class="g-note wait">Načítavam…</p>
+        <p v-else-if="!data" class="g-note wait">Kategóriu sa nepodarilo načítať.</p>
+        <template v-else>
+            <p class="g-lead">{{ data.periodLabel }}<template v-if="data.isGroup">, aj s podkategóriami</template></p>
+            <p class="g-hero">{{ eur(data.total) }}</p>
+            <p v-if="data.count" class="g-note">{{ data.count }}×, priemerne {{ eur(data.avg) }}</p>
 
-        <div v-if="loading" style="padding: 30px; text-align: center; color: #b0b2bd; font-weight: 600">Načítavam…</div>
+            <MonthlyBars style="margin-top: 22px" :items="months" :height="150" :bar-max="30" />
 
-        <template v-else-if="data">
-            <!-- Vývoj po mesiacoch — zvolené obdobie je zvýraznené, zvyšok je kontext -->
-            <div style="font-size: 13px; font-weight: 700; color: #6a6c7a; margin-bottom: 10px">Vývoj po mesiacoch</div>
-            <div style="display: flex; align-items: flex-end; gap: 5px; height: 90px; margin-bottom: 20px">
-                <div v-for="(m, i) in data.monthly" :key="i" style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; height: 100%; justify-content: flex-end">
-                    <div :title="eur(m.amount)" :style="{ width: '100%', maxWidth: '18px', height: (m.amount / trendMax) * 100 + '%', minHeight: m.amount > 0 ? '3px' : '0', background: color, opacity: highlight && !m.current ? 0.3 : 1, borderRadius: '4px 4px 0 0' }"></div>
-                    <div style="font-size: 9px; font-weight: 700; white-space: nowrap" :style="{ color: highlight && !m.current ? '#c8cad3' : '#9a9cab' }">{{ m.label }}</div>
-                </div>
+            <div class="g-head" style="margin-top: 26px">
+                <h2>Najväčšie výdavky</h2>
+                <span v-if="data.truncated">prvých {{ data.top.length }}</span>
             </div>
-
-            <!-- Transakcie za zvolené obdobie -->
-            <div style="display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px">
-                <div style="font-size: 13px; font-weight: 700; color: #6a6c7a">
-                    Transakcie · {{ data.periodLabel }}<span v-if="data.isGroup" style="font-weight: 600"> · vrátane podkategórií</span>
-                    <span v-if="data.count" style="color: #b0b2bd; font-weight: 600">({{ data.count }})</span>
+            <div class="rows">
+                <div v-for="t in data.top" :key="t.id" class="g-row">
+                    <span class="grow">
+                        <span class="name">{{ t.note || name }}</span>
+                        <span class="sub">
+                            {{ formatDate(t.date) }}<template v-if="data.isGroup && t.category_id">, {{ catName(t.category_id) }}</template>
+                        </span>
+                    </span>
+                    <span class="sum">{{ eur(t.amount) }}</span>
                 </div>
-                <div v-if="data.truncated" style="font-size: 11px; color: #b0b2bd; font-weight: 600">zobrazených {{ data.top.length }} najväčších</div>
-            </div>
-            <div style="display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto">
-                <div v-for="t in data.top" :key="t.id" style="display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 11px">
-                    <div style="flex: 1; min-width: 0">
-                        <div style="font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ t.note || name }}</div>
-                        <div style="font-size: 11.5px; color: #9a9cab; font-weight: 500">
-                            {{ formatDate(t.date) }}<span v-if="data.isGroup && t.category_id"> · {{ catName(t.category_id) }}</span>
-                        </div>
-                    </div>
-                    <div style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(t.amount) }}</div>
-                </div>
-                <div v-if="!data.top.length" style="color: #b0b2bd; font-weight: 600; font-size: 13px; padding: 8px 0">Žiadne transakcie v tomto období.</div>
+                <p v-if="!data.top.length" class="g-note" style="padding: 10px">V tomto období nič.</p>
             </div>
         </template>
     </Modal>
 </template>
+
+<style scoped>
+.wait {
+    padding: 40px 0;
+    text-align: center;
+}
+.rows {
+    margin: 6px -10px 0;
+}
+.grow > span {
+    display: block;
+}
+</style>

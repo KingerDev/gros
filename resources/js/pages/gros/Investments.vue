@@ -3,12 +3,13 @@ import AddButton from '@/components/gros/AddButton.vue';
 import InvestmentDetailModal from '@/components/gros/InvestmentDetailModal.vue';
 import InvestmentModal from '@/components/gros/InvestmentModal.vue';
 import LotModal from '@/components/gros/LotModal.vue';
-import PortfolioChart from '@/components/gros/PortfolioChart.vue';
 import RangeChips from '@/components/gros/RangeChips.vue';
+import TimeChart from '@/components/gros/TimeChart.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import { rangeChangeLabel } from '@/lib/gros';
 import { Head, Link, router } from '@inertiajs/vue3';
+import { ChevronRight, Download, RefreshCw } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 
 interface Lot {
@@ -43,7 +44,7 @@ const props = defineProps<{
     totals: { value: number; cost: number; gain: number; pct: number };
 }>();
 
-const { eur, num, fmtUnits, grad, primary, primarySoft, kindLabel, hexToRgba, formatDate } = useGros();
+const { eur, num, fmtUnits, kindLabel, formatDate, inkOf, tintOf } = useGros();
 
 const showNew = ref(false);
 const editInvestment = ref<Investment | null>(null);
@@ -84,10 +85,37 @@ const historyLoading = ref(true);
 
 // dĺžka grafu ako pri čistom imaní — server si voľbu pamätá
 const histChangeLabel = computed(() => rangeChangeLabel(history.value?.range ?? 0) ?? 'od prvého nákupu');
-const histChange = computed(() => {
-    const s = history.value?.series ?? [];
-    return s.length >= 2 ? s[s.length - 1].value - s[0].value : null;
+// ── Graf: čísla nad ním patria bodu pod kurzorom alebo vybranému úseku ───
+const series = computed(() => history.value?.series ?? []);
+const points = computed(() => series.value.map((p) => ({ label: p.label, value: p.value })));
+const investedLine = computed(() => [{ values: series.value.map((p) => p.invested) }]);
+const dots = computed(() =>
+    series.value.flatMap((p, index) =>
+        Math.abs(p.bought) >= 0.5 ? [{ index, color: p.bought > 0 ? 'var(--g-good-fill)' : 'var(--g-bad-fill)' }] : [],
+    ),
+);
+const hover = ref<number | null>(null);
+const span = ref<[number, number] | null>(null);
+const shown = computed(() => {
+    const s = series.value;
+    if (s.length < 2) return null;
+    const [from, to] = span.value ?? [0, hover.value ?? s.length - 1];
+    const bought = s.slice(from + 1, to + 1).reduce((sum, p) => sum + p.bought, 0);
+    const total = s[to].value - s[from].value;
+    const now = hover.value === null && !span.value;
+    return {
+        value: now ? props.totals.value : s[to].value,
+        when: span.value ? `${s[from].label} až ${s[to].label}` : now ? 'Hodnota portfólia' : s[to].label,
+        since: span.value ? 'vo vybranom úseku' : now ? histChangeLabel.value : `od ${s[0].label}`,
+        total,
+        bought,
+        price: total - bought,
+    };
 });
+function describe(i: number): string {
+    const p = series.value[i];
+    return `${p.label}\nHodnota ${eur(p.value)}\nVložené ${eur(p.invested)}\nZisk ${signed(p.value - p.invested)}`;
+}
 // riadky rozkladu: nákupy/predaje spolu a zmena ceny po pozíciách
 const histBreakdownRows = computed(() => {
     const b = history.value?.breakdown;
@@ -95,7 +123,8 @@ const histBreakdownRows = computed(() => {
     const rows = b.holdings
         .filter((h) => Math.abs(h.price) >= 0.5)
         .map((h) => ({ key: h.ticker, label: `Cena ${h.ticker}`, value: h.price, color: h.color }));
-    if (Math.abs(b.bought) >= 0.5) rows.unshift({ key: '_bought', label: b.bought >= 0 ? 'Nákupy' : 'Predaje', value: b.bought, color: '#b8b6ac' });
+    if (Math.abs(b.bought) >= 0.5)
+        rows.unshift({ key: '_bought', label: b.bought >= 0 ? 'Nákupy' : 'Predaje', value: b.bought, color: 'var(--g-silver)' });
     return rows;
 });
 const histBreakdownMax = computed(() => Math.max(1, ...histBreakdownRows.value.map((r) => Math.abs(r.value))));
@@ -178,12 +207,16 @@ const risk = computed(() => {
     return r && r.ok ? r : null;
 });
 
-/** Farba pre výnos/stratu. */
-function tone(v: number): string {
-    return v >= 0 ? '#2ba35a' : '#e8544e';
-}
-
-const kindColors: Record<string, string> = { etf: '#4c8dff', stock: '#9775fa', crypto: '#f7931a' };
+/** Portfólio proti svetovému ETF na spoločnej mierke. */
+const race = computed(() => {
+    const a = analytics.value;
+    if (!a?.ok || !a.benchmark) return [];
+    const max = Math.max(1, a.value, a.benchmark.value);
+    return [
+        { name: 'Tvoje portfólio', value: a.value, xirr: a.xirr, width: (a.value / max) * 100, color: 'var(--g-accent)' },
+        { name: 'Svetové ETF', value: a.benchmark.value, xirr: a.benchmark.xirr, width: (a.benchmark.value / max) * 100, color: 'var(--g-silver)' },
+    ];
+});
 
 /** Upozornenie na koncentráciu — jedna pozícia či trieda aktív ťahá všetko. */
 const concentrationNote = computed(() => {
@@ -191,34 +224,22 @@ const concentrationNote = computed(() => {
     if (!a?.ok) return null;
     const top = a.allocation.top_weight;
     const risky = a.allocation.by_kind.find((k) => k.kind === 'crypto');
-    if (risky && risky.pct >= 50) return `Krypto tvorí ${num(risky.pct, 1)} % portfólia — kolísavosť aj prepady budú podľa toho.`;
+    if (risky && risky.pct >= 50) return `Krypto tvorí ${num(risky.pct, 1)} % portfólia, kolísať bude podľa toho.`;
     if (top >= 50) return `Najväčšia pozícia je ${num(top, 1)} % portfólia. Jeden titul rozhoduje o výsledku.`;
-    if (a.allocation.effective_positions < 3) return `Efektívne máš len ${num(a.allocation.effective_positions, 1)} pozície — rozloženie je úzke.`;
+    if (a.allocation.effective_positions < 3) return `Efektívne máš len ${num(a.allocation.effective_positions, 1)} pozície, rozloženie je úzke.`;
     return null;
-});
-
-const bestWorst = computed(() => {
-    const h = history.value?.holdings ?? [];
-    if (h.length < 2) return null;
-    return { best: h[0], worst: h[h.length - 1] };
 });
 
 // detail sa vždy dopočíta z čerstvých props (po Inertia reloade)
 const detail = computed(() => props.investments.find((i) => i.id === detailId.value) ?? null);
 
 const portValue = computed(() => props.totals.value || 1);
-const allocDonut = computed(() => {
-    let acc = 0;
-    const stops = props.investments
-        .filter((h) => h.value > 0)
-        .map((h) => {
-            const from = acc;
-            const pct = (h.value / portValue.value) * 100;
-            acc += pct;
-            return `${h.color} ${from.toFixed(2)}% ${acc.toFixed(2)}%`;
-        });
-    return stops.length ? `conic-gradient(${stops.join(', ')})` : '#f1efe8';
-});
+const positions = computed(() => [...props.investments].sort((a, b) => b.value - a.value));
+const gainPct = (h: Investment) => (h.cost > 0 ? (h.gain / h.cost) * 100 : 0);
+const active = ref<number | null>(null);
+const pctS = (n: number, d = 1) => (n >= 0 ? '+' : '−') + num(Math.abs(n), d) + ' %';
+/** „2025-08“ → „8/2025“. */
+const month = (s: string) => (/^\d{4}-\d{2}/.test(s) ? `${Number(s.slice(5, 7))}/${s.slice(0, 4)}` : s);
 
 const autoCount = computed(() => props.investments.filter((i) => i.quote_source !== 'manual').length);
 const freshest = computed(() => {
@@ -318,580 +339,199 @@ function exportCsv() {
 
 <template>
     <Head title="Investície" />
-    <GrosLayout title="Investície" subtitle="ETF, akcie a krypto — s aktuálnymi cenami">
+    <GrosLayout title="Investície" subtitle="Koľko sú vklady a koľko pridal trh">
         <template #action>
-            <button
-                type="button"
-                style="
-                    display: flex;
-                    align-items: center;
-                    gap: 7px;
-                    background: #fff;
-                    color: #20212e;
-                    font-weight: 700;
-                    font-size: 14px;
-                    padding: 11px 15px;
-                    border-radius: 13px;
-                    box-shadow: 0 2px 8px rgba(60, 55, 40, 0.06);
-                    white-space: nowrap;
-                "
-                :style="{ opacity: refreshing ? 0.6 : 1 }"
-                :disabled="refreshing"
-                @click="refresh"
-            >
-                <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    :style="{ animation: refreshing ? 'spin 0.8s linear infinite' : 'none' }"
-                >
-                    <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
-                    <path d="M21 3v5h-5" />
-                </svg>
-                {{ refreshing ? 'Sťahujem…' : 'Ceny' }}
+            <button v-if="autoCount" type="button" class="g-btn refresh" :disabled="refreshing" aria-label="Aktualizovať ceny" @click="refresh">
+                <RefreshCw :size="15" :stroke-width="2.3" :class="{ spin: refreshing }" /><span>{{ refreshing ? 'Sťahujem' : 'Ceny' }}</span>
             </button>
             <AddButton label="Pridať investíciu" @click="showNew = true" />
         </template>
 
-        <div class="gros-rise">
-            <div style="display: flex; flex-wrap: wrap; gap: 14px">
-                <div
-                    style="flex: 1.4; min-width: 280px; border-radius: 20px; padding: 24px 26px; color: #fff"
-                    :style="{ background: grad, boxShadow: `0 16px 34px ${primarySoft}` }"
-                >
-                    <div style="font-size: 13px; font-weight: 600; opacity: 0.9">Hodnota portfólia</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 34px; letter-spacing: -1.2px; margin-top: 6px">
-                        {{ eur(totals.value) }}
-                    </div>
-                    <div style="display: flex; gap: 20px; margin-top: 16px">
+        <div class="g-page gros-rise">
+            <div v-if="!investments.length" class="g-card g-empty">
+                <strong>Zatiaľ žiadne investície</strong>
+                <p>Pridaj ETF, akciu alebo krypto a zapíš nákupy. Groš si k nim stiahne ceny a ukáže, koľko spravil trh a koľko tvoje vklady.</p>
+                <button type="button" class="g-btn primary" @click="showNew = true">Pridať investíciu</button>
+            </div>
+
+            <div v-else class="g-grid">
+                <section class="g-card c8">
+                    <div class="top">
                         <div>
-                            <div style="font-size: 11.5px; opacity: 0.85; font-weight: 600">Vklad</div>
-                            <div style="font-weight: 700; font-size: 15px; margin-top: 2px">{{ eur(totals.cost) }}</div>
+                            <p class="g-lead">{{ shown?.when ?? 'Hodnota portfólia' }}</p>
+                            <p class="g-hero">{{ eur(shown?.value ?? totals.value) }}</p>
+                            <p v-if="shown" class="g-note">
+                                <span :class="shown.total >= 0 ? 'g-good' : 'g-bad'">{{ signed(shown.total) }}</span> {{ shown.since }}:
+                                {{ shown.bought >= 0 ? 'nákupy' : 'predaje' }} {{ signed(shown.bought) }}, trh {{ signed(shown.price) }}
+                            </p>
                         </div>
-                        <div>
-                            <div style="font-size: 11.5px; opacity: 0.85; font-weight: 600">Zisk</div>
-                            <div style="font-weight: 700; font-size: 15px; margin-top: 2px">
-                                {{ totals.gain >= 0 ? '+' : '−' }}{{ eur(totals.gain) }} · {{ totals.gain >= 0 ? '+' : '−'
-                                }}{{ num(Math.abs(totals.pct), 1) }} %
-                            </div>
-                        </div>
+                        <RangeChips v-if="history" :active="history.range" @select="loadHistory" />
                     </div>
-                    <div v-if="autoCount && freshLabel" style="font-size: 11.5px; opacity: 0.8; font-weight: 600; margin-top: 14px">
-                        Ceny aktualizované {{ freshLabel }}
+                    <TimeChart
+                        v-if="points.length > 1"
+                        v-model:hover="hover"
+                        v-model:span="span"
+                        :points="points"
+                        :lines="investedLine"
+                        :dots="dots"
+                        :height="260"
+                        name="Vývoj hodnoty portfólia"
+                        :describe="describe"
+                    />
+                    <p v-else class="g-note wait">
+                        {{ historyLoading ? 'Počítam vývoj z nákupov a historických cien…' : 'Graf sa ukáže, keď bude z čoho ho nakresliť.' }}
+                    </p>
+                    <p v-if="points.length > 1" class="keys g-note">
+                        <span><i style="background: var(--g-accent)"></i>hodnota</span>
+                        <span><i style="background: var(--g-silver)"></i>vložené</span>
+                        <span v-if="dots.length"><i class="dot"></i>nákup</span>
+                        <span v-if="freshLabel" class="fresh">ceny {{ freshLabel }}</span>
+                    </p>
+                </section>
+
+                <section class="g-card c4 positions">
+                    <div class="g-head">
+                        <h2>Pozície</h2>
+                        <button type="button" class="csv" title="Stiahnuť nákupy a predaje ako CSV" @click="exportCsv">
+                            <Download :size="13" /> CSV
+                        </button>
                     </div>
-                </div>
-                <div
-                    style="
-                        flex: 1;
-                        min-width: 220px;
-                        background: #fff;
-                        border-radius: 20px;
-                        padding: 22px;
-                        box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05);
-                        display: flex;
-                        align-items: center;
-                        gap: 20px;
-                    "
-                >
-                    <div
-                        style="position: relative; width: 120px; height: 120px; flex-shrink: 0; border-radius: 50%"
-                        :style="{ background: allocDonut }"
-                    >
-                        <div
-                            class="font-display"
-                            style="
-                                position: absolute;
-                                inset: 22px;
-                                background: #fff;
-                                border-radius: 50%;
-                                display: flex;
-                                align-items: center;
-                                justify-content: center;
-                                font-weight: 800;
-                                font-size: 13px;
-                                text-align: center;
-                                line-height: 1.2;
-                            "
-                        >
-                            {{ investments.length }}<br />pozície
-                        </div>
-                    </div>
-                    <div style="flex: 1; display: flex; flex-direction: column; gap: 8px">
-                        <div
-                            v-for="h in investments"
+                    <div class="split" @mouseleave="active = null">
+                        <span
+                            v-for="h in positions.filter((p) => p.value > 0)"
                             :key="h.id"
-                            style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600"
+                            :style="{ flexGrow: h.value, background: h.color }"
+                            :class="{ dim: active !== null && active !== h.id }"
+                            :title="`${h.ticker} ${num((h.value / portValue) * 100)} %`"
+                            @mouseenter="active = h.id"
+                        ></span>
+                    </div>
+                    <div class="list" @mouseleave="active = null">
+                        <button
+                            v-for="h in positions"
+                            :key="h.id"
+                            type="button"
+                            class="g-row click"
+                            :class="{ dim: active !== null && active !== h.id }"
+                            @mouseenter="active = h.id"
+                            @click="detailId = h.id"
                         >
-                            <span style="width: 9px; height: 9px; border-radius: 3px" :style="{ background: h.color }"></span
-                            ><span style="flex: 1">{{ h.ticker }}</span
-                            ><span style="color: #9a9cab">{{ num((h.value / portValue) * 100) }}%</span>
-                        </div>
-                        <div v-if="!investments.length" style="color: #b0b2bd; font-weight: 600; font-size: 12.5px">Žiadne pozície.</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Vývoj portfólia v čase -->
-            <div
-                v-if="historyLoading || (history && history.series.length)"
-                style="background: #fff; border-radius: 20px; padding: 22px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05); margin-top: 14px"
-            >
-                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px">
-                    <div class="font-display" style="font-weight: 700; font-size: 17px; letter-spacing: -0.3px">Vývoj portfólia</div>
-                    <div v-if="history" style="display: flex; align-items: center; gap: 18px">
-                        <div>
-                            <span style="font-size: 12px; color: #9a9cab; font-weight: 600">Vklad </span
-                            ><span style="font-weight: 800; font-size: 14px">{{ eur(history.current.invested) }}</span>
-                        </div>
-                        <div>
-                            <span style="font-size: 12px; color: #9a9cab; font-weight: 600">Zisk </span>
-                            <span style="font-weight: 800; font-size: 14px" :style="{ color: history.current.gain >= 0 ? '#2ba35a' : '#e8544e' }"
-                                >{{ history.current.gain >= 0 ? '+' : '−' }}{{ eur(history.current.gain) }} ·
-                                {{ history.current.gain >= 0 ? '+' : '−' }}{{ num(Math.abs(history.current.pct), 1) }} %</span
-                            >
-                        </div>
-                    </div>
-                </div>
-
-                <div v-if="historyLoading" style="padding: 40px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 14px">
-                    Počítam vývoj z tvojich nákupov a historických cien…
-                </div>
-                <div v-else-if="history" style="margin-top: 14px">
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 14px">
-                        <RangeChips :active="history.range" @select="loadHistory" />
-                        <div
-                            v-if="histChange !== null"
-                            style="font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 20px"
-                            :style="{ color: histChange >= 0 ? '#2ba35a' : '#e8544e', background: histChange >= 0 ? '#e6f7ec' : '#fdeaea' }"
-                        >
-                            {{ histChange >= 0 ? '▲' : '▼' }} {{ eur(Math.abs(histChange)) }} {{ histChangeLabel }}
-                        </div>
-                    </div>
-                    <PortfolioChart :series="history.series" />
-                    <!-- z čoho je zmena: nákupy/predaje a zmena ceny po pozíciách; súčet = zmena hodnoty -->
-                    <div
-                        v-if="history.breakdown && histChange !== null && histBreakdownRows.length"
-                        style="margin-top: 16px; display: grid; gap: 7px"
-                    >
-                        <div style="font-size: 12px; font-weight: 700; color: #9a9cab">Z čoho je zmena {{ histChangeLabel }}</div>
-                        <div
-                            v-for="row in histBreakdownRows"
-                            :key="row.key"
-                            style="display: flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 600; color: #6a6c7a"
-                        >
-                            <span
-                                style="
-                                    width: 110px;
-                                    flex-shrink: 0;
-                                    display: flex;
-                                    align-items: center;
-                                    gap: 6px;
-                                    overflow: hidden;
-                                    white-space: nowrap;
-                                "
-                                ><span style="width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0" :style="{ background: row.color }"></span
-                                >{{ row.label }}</span
-                            >
-                            <div style="flex: 1; height: 8px; border-radius: 4px; background: #f1efe8; overflow: hidden">
-                                <div
-                                    style="height: 100%; border-radius: 4px"
-                                    :style="{
-                                        width: (Math.abs(row.value) / histBreakdownMax) * 100 + '%',
-                                        background: row.value >= 0 ? '#2ba35a' : '#e8544e',
-                                    }"
-                                />
-                            </div>
-                            <strong
-                                style="width: 92px; text-align: right; white-space: nowrap"
-                                :style="{ color: row.value >= 0 ? '#2ba35a' : '#e8544e' }"
-                                >{{ signed(row.value) }}</strong
-                            >
-                        </div>
-                        <div style="font-size: 11.5px; font-weight: 600; color: #9a9cab">
-                            Zmena ceny spolu {{ signed(history.breakdown.price) }} · nákupy nie sú zisk, len presun peňazí do portfólia.
-                        </div>
-                    </div>
-                    <div v-if="bestWorst" style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px">
-                        <div
-                            style="
-                                flex: 1;
-                                min-width: 200px;
-                                display: flex;
-                                align-items: center;
-                                gap: 10px;
-                                background: #e6f7ec;
-                                border-radius: 13px;
-                                padding: 12px 14px;
-                            "
-                        >
-                            <span style="font-size: 11px; font-weight: 700; color: #2ba35a; text-transform: uppercase; letter-spacing: 0.3px"
-                                >Najlepšia</span
-                            >
-                            <span style="font-weight: 700; font-size: 13.5px">{{ bestWorst.best.ticker }}</span>
-                            <span style="margin-left: auto; font-weight: 800; font-size: 13.5px; color: #2ba35a"
-                                >+{{ num(Math.abs(bestWorst.best.pct), 1) }} %</span
-                            >
-                        </div>
-                        <div
-                            style="
-                                flex: 1;
-                                min-width: 200px;
-                                display: flex;
-                                align-items: center;
-                                gap: 10px;
-                                background: #fdeaea;
-                                border-radius: 13px;
-                                padding: 12px 14px;
-                            "
-                        >
-                            <span style="font-size: 11px; font-weight: 700; color: #e8544e; text-transform: uppercase; letter-spacing: 0.3px"
-                                >Najhoršia</span
-                            >
-                            <span style="font-weight: 700; font-size: 13.5px">{{ bestWorst.worst.ticker }}</span>
-                            <span
-                                style="margin-left: auto; font-weight: 800; font-size: 13.5px"
-                                :style="{ color: bestWorst.worst.pct >= 0 ? '#2ba35a' : '#e8544e' }"
-                                >{{ bestWorst.worst.pct >= 0 ? '+' : '−' }}{{ num(Math.abs(bestWorst.worst.pct), 1) }} %</span
-                            >
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Analýza portfólia -->
-            <div
-                v-if="analyticsLoading || analytics?.ok"
-                style="background: #fff; border-radius: 20px; padding: 22px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05); margin-top: 14px"
-            >
-                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px">
-                    <div class="font-display" style="font-weight: 700; font-size: 17px; letter-spacing: -0.3px">Analýza</div>
-                    <div v-if="analytics?.ok" style="font-size: 12px; color: #9a9cab; font-weight: 600">
-                        investuješ {{ num(analytics.years_investing, 1) }} r. · priemerne {{ eur(analytics.avg_monthly_contribution) }}/mes.
-                    </div>
-                </div>
-
-                <div v-if="analyticsLoading" style="padding: 40px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 14px">
-                    Počítam ukazovatele…
-                </div>
-
-                <template v-else-if="analytics?.ok">
-                    <!-- kľúčové ukazovatele -->
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 16px">
-                        <div style="background: #f7f6f2; border-radius: 14px; padding: 14px 16px">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Ročný výnos (p.a.)</div>
-                            <div
-                                class="font-display"
-                                style="font-weight: 800; font-size: 24px; margin-top: 4px"
-                                :style="{ color: tone(analytics.xirr ?? 0) }"
-                            >
-                                {{ analytics.xirr === null ? '—' : (analytics.xirr >= 0 ? '+' : '−') + num(Math.abs(analytics.xirr), 1) + ' %' }}
-                            </div>
-                            <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; margin-top: 3px">
-                                <template v-if="analytics.annualized">XIRR — zohľadňuje, kedy si vkladal. </template>
-                                <template v-else>Ročný výnos sa ukáže po roku investovania — z kratšieho obdobia by bol prifúknutý. </template>
-                                Hrubý zisk je {{ num(analytics.simple_pct, 1) }} %.
-                            </div>
-                        </div>
-                        <div v-if="risk" style="background: #f7f6f2; border-radius: 14px; padding: 14px 16px">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Kolísavosť</div>
-                            <div class="font-display" style="font-weight: 800; font-size: 24px; margin-top: 4px">{{ num(risk.volatility, 1) }} %</div>
-                            <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; margin-top: 3px">
-                                {{ num(risk.positive_share) }} % mesiacov v pluse (z {{ risk.months }})
-                            </div>
-                        </div>
-                        <div v-if="risk" style="background: #f7f6f2; border-radius: 14px; padding: 14px 16px">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Najhorší prepad</div>
-                            <div class="font-display" style="font-weight: 800; font-size: 24px; margin-top: 4px; color: #e8544e">
-                                {{ num(risk.max_drawdown, 1) }} %
-                            </div>
-                            <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; margin-top: 3px">
-                                <template v-if="risk.drawdown_from">{{ risk.drawdown_from }} → {{ risk.drawdown_to }}</template>
-                                <template v-else>od vrcholu ku dnu</template>
-                            </div>
-                        </div>
-                        <div style="background: #f7f6f2; border-radius: 14px; padding: 14px 16px">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Rozloženie</div>
-                            <div class="font-display" style="font-weight: 800; font-size: 24px; margin-top: 4px">
-                                {{ num(analytics.allocation.effective_positions, 1) }}
-                            </div>
-                            <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; margin-top: 3px">
-                                efektívnych pozícií z {{ analytics.allocation.positions }} · najväčšia {{ num(analytics.allocation.top_weight, 1) }} %
-                            </div>
-                        </div>
-                    </div>
-
-                    <div
-                        v-if="analytics.risk && !analytics.risk.ok && analytics.risk.required"
-                        style="font-size: 11.5px; color: #9a9cab; font-weight: 600; line-height: 1.55; margin-top: 10px"
-                    >
-                        Kolísavosť a najhorší prepad sa ukážu po {{ analytics.risk.required }} mesiacoch histórie (teraz {{ analytics.risk.months }})
-                        — z kratšieho obdobia by to bol skôr náhodný šum než vlastnosť portfólia.
-                    </div>
-
-                    <div
-                        v-if="concentrationNote"
-                        style="
-                            display: flex;
-                            align-items: center;
-                            gap: 9px;
-                            background: #fff6e5;
-                            border-radius: 13px;
-                            padding: 12px 15px;
-                            margin-top: 10px;
-                        "
-                    >
-                        <span style="font-size: 15px">⚠️</span>
-                        <span style="font-size: 12.5px; font-weight: 600; color: #8a6516; line-height: 1.5">{{ concentrationNote }}</span>
-                    </div>
-
-                    <!-- rozloženie podľa druhu -->
-                    <div style="margin-top: 20px">
-                        <div style="font-size: 12.5px; font-weight: 700; color: #8a8c9a; margin-bottom: 9px">Podľa druhu aktíva</div>
-                        <div style="display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden">
-                            <div
-                                v-for="k in analytics.allocation.by_kind"
-                                :key="k.kind"
-                                :style="{ width: k.pct + '%', background: kindColors[k.kind] ?? '#b0b2bd' }"
-                                :title="`${kindLabel(k.kind)} — ${num(k.pct, 1)} %`"
-                            ></div>
-                        </div>
-                        <div style="display: flex; flex-wrap: wrap; gap: 16px; margin-top: 10px">
-                            <span
-                                v-for="k in analytics.allocation.by_kind"
-                                :key="k.kind"
-                                style="display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600"
-                            >
-                                <span
-                                    style="width: 9px; height: 9px; border-radius: 3px"
-                                    :style="{ background: kindColors[k.kind] ?? '#b0b2bd' }"
-                                ></span>
-                                {{ kindLabel(k.kind) }}
-                                <span style="color: #9a9cab">{{ num(k.pct, 1) }} % · {{ eur(k.value) }}</span>
+                            <span class="g-avatar tick" :style="{ background: tintOf(h.color), color: inkOf(h.color) }">{{
+                                h.ticker.slice(0, 4)
+                            }}</span>
+                            <span class="grow">
+                                <span class="name">{{ h.name }}</span>
+                                <span class="sub">{{ num((h.value / portValue) * 100) }} %, {{ unitsFmt(Number(h.units)) }}</span>
                             </span>
-                        </div>
-                    </div>
-
-                    <!-- porovnanie s benchmarkom -->
-                    <div v-if="analytics.benchmark" style="margin-top: 20px; background: #f7f6f2; border-radius: 14px; padding: 16px 18px">
-                        <div style="font-size: 12.5px; font-weight: 700; color: #20212e">Čo keby tie isté peniaze išli do svetového ETF</div>
-                        <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; margin-top: 3px; line-height: 1.55">
-                            Rovnaké sumy, v rovnaké dni, do {{ analytics.benchmark.label }} od {{ analytics.benchmark.from }}.
-                        </div>
-                        <div style="display: flex; flex-wrap: wrap; gap: 22px; margin-top: 14px">
-                            <div>
-                                <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Tvoje portfólio</div>
-                                <div class="font-display" style="font-weight: 800; font-size: 20px; margin-top: 3px">{{ eur(analytics.value) }}</div>
-                                <div
-                                    v-if="analytics.xirr !== null"
-                                    style="font-size: 11.5px; font-weight: 700; margin-top: 2px"
-                                    :style="{ color: tone(analytics.xirr) }"
-                                >
-                                    {{ num(analytics.xirr, 1) }} % p.a.
-                                </div>
-                            </div>
-                            <div>
-                                <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Svetové ETF</div>
-                                <div class="font-display" style="font-weight: 800; font-size: 20px; margin-top: 3px; color: #6a6c7a">
-                                    {{ eur(analytics.benchmark.value) }}
-                                </div>
-                                <div
-                                    v-if="analytics.benchmark.xirr !== null"
-                                    style="font-size: 11.5px; font-weight: 700; color: #9a9cab; margin-top: 2px"
-                                >
-                                    {{ num(analytics.benchmark.xirr, 1) }} % p.a.
-                                </div>
-                            </div>
-                            <div>
-                                <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Rozdiel</div>
-                                <div
-                                    class="font-display"
-                                    style="font-weight: 800; font-size: 20px; margin-top: 3px"
-                                    :style="{ color: tone(analytics.benchmark.diff) }"
-                                >
-                                    {{ analytics.benchmark.diff >= 0 ? '+' : '−' }}{{ eur(analytics.benchmark.diff) }}
-                                </div>
-                                <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; margin-top: 2px">
-                                    {{ analytics.benchmark.diff >= 0 ? 'v tvoj prospech' : 'ETF by bolo lepšie' }}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- vklady vs trh + realizovaný zisk -->
-                    <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px">
-                        <div style="flex: 1; min-width: 200px; background: #f7f6f2; border-radius: 14px; padding: 14px 16px">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Koľko spravil trh</div>
-                            <div style="display: flex; align-items: baseline; gap: 8px; margin-top: 4px">
-                                <span
-                                    class="font-display"
-                                    style="font-weight: 800; font-size: 22px"
-                                    :style="{ color: tone(analytics.contribution_split.growth) }"
-                                >
-                                    {{ analytics.contribution_split.growth >= 0 ? '+' : '−' }}{{ eur(analytics.contribution_split.growth) }}
-                                </span>
-                                <span style="font-size: 12px; font-weight: 700; color: #9a9cab"
-                                    >{{ num(analytics.contribution_split.growth_pct, 1) }} % hodnoty</span
-                                >
-                            </div>
-                            <div style="display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 10px">
-                                <div :style="{ width: 100 - analytics.contribution_split.growth_pct + '%', background: '#b8b6ac' }"></div>
-                                <div :style="{ width: analytics.contribution_split.growth_pct + '%', background: primary }"></div>
-                            </div>
-                            <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; margin-top: 7px">
-                                vložil si {{ eur(analytics.contribution_split.contributed) }}
-                            </div>
-                        </div>
-                        <div style="flex: 1; min-width: 200px; background: #f7f6f2; border-radius: 14px; padding: 14px 16px">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Celkový zisk vrátane predajov</div>
-                            <div
-                                class="font-display"
-                                style="font-weight: 800; font-size: 22px; margin-top: 4px"
-                                :style="{ color: tone(analytics.profit_total) }"
-                            >
-                                {{ analytics.profit_total >= 0 ? '+' : '−' }}{{ eur(analytics.profit_total) }}
-                            </div>
-                            <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; margin-top: 6px; line-height: 1.55">
-                                nerealizovaný {{ eur(analytics.unrealized) }} · realizovaný {{ eur(analytics.realized) }}<br />
-                                vložené {{ eur(analytics.invested)
-                                }}<span v-if="analytics.withdrawn > 0"> · vybraté {{ eur(analytics.withdrawn) }}</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- prechod na dôchodkovú projekciu -->
-                    <Link
-                        href="/retirement"
-                        style="display: flex; align-items: center; gap: 12px; border-radius: 14px; padding: 15px 18px; margin-top: 12px; color: #fff"
-                        :style="{ background: grad, boxShadow: `0 8px 20px ${primarySoft}` }"
-                    >
-                        <span style="font-size: 20px">🏖️</span>
-                        <span style="flex: 1">
-                            <span style="display: block; font-weight: 800; font-size: 14px">Kam ťa to dotiahne do dôchodku?</span>
-                            <span style="display: block; font-size: 12px; font-weight: 600; opacity: 0.9; margin-top: 2px">
-                                Tri scenáre výnosu v dnešných eurách — rok slobody a mesačná renta
+                            <span class="money">
+                                <span class="sum">{{ eur(h.value) }}</span>
+                                <span class="sub" :class="h.gain >= 0 ? 'g-good' : 'g-bad'">{{ pctS(gainPct(h)) }}</span>
                             </span>
-                        </span>
-                        <svg
-                            width="18"
-                            height="18"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2.6"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        >
-                            <path d="m9 18 6-6-6-6" />
-                        </svg>
-                    </Link>
+                        </button>
+                    </div>
+                    <div v-if="histBreakdownRows.length > 1" class="why">
+                        <h3>Z čoho je zmena {{ histChangeLabel }}</h3>
+                        <div v-for="row in histBreakdownRows" :key="row.key">
+                            <p class="ends">
+                                <span>{{ row.label }}</span>
+                                <b>{{ signed(row.value) }}</b>
+                            </p>
+                            <span
+                                class="bar"
+                                :style="{
+                                    width: (Math.abs(row.value) / histBreakdownMax) * 100 + '%',
+                                    background:
+                                        row.key === '_bought' ? 'var(--g-silver)' : row.value >= 0 ? 'var(--g-good-fill)' : 'var(--g-bad-fill)',
+                                }"
+                            ></span>
+                        </div>
+                    </div>
+                    <p class="total">
+                        <span>Zisk spolu</span>
+                        <b :class="totals.gain >= 0 ? 'g-good' : 'g-bad'">{{ signed(totals.gain) }}, {{ pctS(totals.pct) }}</b>
+                    </p>
+                </section>
+
+                <template v-if="analytics?.ok">
+                    <section class="g-card" :class="{ c7: analytics.benchmark }">
+                        <div class="g-head">
+                            <h2>Ako sa mu darí</h2>
+                            <span>{{ num(analytics.years_investing, 1) }} roka, priemerne {{ eur(analytics.avg_monthly_contribution) }} mesačne</span>
+                        </div>
+                        <div class="g-stats" style="margin-top: 18px">
+                            <div>
+                                <p>Výnos za rok</p>
+                                <p class="g-figure">{{ analytics.xirr === null ? '—' : pctS(analytics.xirr) }}</p>
+                                <p class="g-note">{{ analytics.annualized ? 'podľa toho, kedy sa vkladalo' : 'ukáže sa po roku investovania' }}</p>
+                            </div>
+                            <div v-if="risk">
+                                <p>Najhorší prepad</p>
+                                <p class="g-figure">{{ num(risk.max_drawdown, 1) }} %</p>
+                                <p class="g-note">
+                                    {{
+                                        risk.drawdown_from ? `${month(risk.drawdown_from)} až ${month(risk.drawdown_to ?? '')}` : 'od vrcholu ku dnu'
+                                    }}
+                                </p>
+                            </div>
+                            <div v-if="risk">
+                                <p>Kolísavosť</p>
+                                <p class="g-figure">{{ num(risk.volatility, 1) }} %</p>
+                                <p class="g-note">{{ num(risk.positive_share) }} % mesiacov v pluse</p>
+                            </div>
+                            <div v-if="analytics.withdrawn > 0 || Math.abs(analytics.realized) >= 0.5">
+                                <p>Zisk aj s predajmi</p>
+                                <p class="g-figure">{{ signed(analytics.profit_total) }}</p>
+                                <p class="g-note">z predajov {{ signed(analytics.realized) }}</p>
+                            </div>
+                        </div>
+
+                        <div class="made">
+                            <span class="v" :style="{ flexGrow: Math.max(0, analytics.contribution_split.contributed) }"></span>
+                            <span class="t" :style="{ flexGrow: Math.max(0, analytics.contribution_split.growth) }"></span>
+                        </div>
+                        <p class="g-note ends">
+                            <span>tvoje vklady {{ eur(analytics.contribution_split.contributed) }}</span>
+                            <span>trh {{ signed(analytics.contribution_split.growth) }}</span>
+                        </p>
+
+                        <p v-if="concentrationNote" class="g-note g-warn" style="margin-top: 16px">{{ concentrationNote }}</p>
+                        <p v-if="analytics.allocation.by_kind.length > 1" class="g-note" style="margin-top: 8px">
+                            Podľa druhu: {{ analytics.allocation.by_kind.map((k) => `${kindLabel(k.kind)} ${num(k.pct)} %`).join(', ') }}.
+                        </p>
+                        <p v-if="!analytics.risk.ok && analytics.risk.required" class="g-note" style="margin-top: 8px">
+                            Kolísavosť a najhorší prepad sa ukážu po {{ analytics.risk.required }} mesiacoch, zatiaľ ich je
+                            {{ analytics.risk.months }}.
+                        </p>
+                    </section>
+
+                    <section v-if="analytics.benchmark" class="g-card c5">
+                        <h2 class="g-h2">Oproti svetovému ETF</h2>
+                        <p class="g-note" style="margin-top: 4px">
+                            Rovnaké sumy v rovnaké dni do {{ analytics.benchmark.label }}, od {{ month(analytics.benchmark.from) }}.
+                        </p>
+                        <div class="race">
+                            <div v-for="b in race" :key="b.name">
+                                <p class="ends">
+                                    <span>{{ b.name }}</span>
+                                    <b>{{ eur(b.value) }}</b>
+                                </p>
+                                <span class="track"><i :style="{ width: b.width + '%', background: b.color }"></i></span>
+                                <p v-if="b.xirr !== null" class="g-note">{{ pctS(b.xirr) }} ročne</p>
+                            </div>
+                        </div>
+                        <p class="verdict">
+                            <template v-if="Math.abs(analytics.benchmark.diff) < 1">Vychádza to rovnako.</template>
+                            <template v-else-if="analytics.benchmark.diff > 0">Tvoj výber je o {{ eur(analytics.benchmark.diff) }} vpredu.</template>
+                            <template v-else>ETF by bolo o {{ eur(Math.abs(analytics.benchmark.diff)) }} lepšie.</template>
+                        </p>
+                    </section>
                 </template>
-            </div>
+                <p v-else-if="analyticsLoading" class="g-card g-note">Počítam ukazovatele…</p>
 
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 2px 12px">
-                <div class="font-display" style="font-weight: 700; font-size: 17px">Tvoje pozície</div>
-                <div style="display: flex; align-items: center; gap: 8px">
-                    <button
-                        v-if="investments.length"
-                        type="button"
-                        style="
-                            display: flex;
-                            align-items: center;
-                            gap: 7px;
-                            background: #fff;
-                            color: #20212e;
-                            font-weight: 700;
-                            font-size: 13px;
-                            padding: 9px 14px;
-                            border-radius: 11px;
-                            box-shadow: 0 2px 8px rgba(60, 55, 40, 0.06);
-                            white-space: nowrap;
-                        "
-                        @click="exportCsv"
-                    >
-                        <svg
-                            width="15"
-                            height="15"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2.2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        >
-                            <path d="M12 3v12M8 11l4 4 4-4" />
-                            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-                        </svg>
-                        Export CSV
-                    </button>
-                    <button
-                        type="button"
-                        style="
-                            display: flex;
-                            align-items: center;
-                            gap: 6px;
-                            color: #fff;
-                            font-weight: 700;
-                            font-size: 13px;
-                            padding: 9px 14px;
-                            border-radius: 11px;
-                            white-space: nowrap;
-                        "
-                        :style="{ background: primary, boxShadow: `0 6px 14px ${primarySoft}` }"
-                        @click="showNew = true"
-                    >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-                            <path d="M12 5v14M5 12h14" />
-                        </svg>
-                        Pridať investíciu
-                    </button>
-                </div>
-            </div>
-
-            <div style="background: #fff; border-radius: 20px; padding: 10px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                <div
-                    v-for="h in investments"
-                    :key="h.id"
-                    style="display: flex; align-items: center; gap: 13px; padding: 14px; border-radius: 14px; cursor: pointer"
-                    @click="detailId = h.id"
-                >
-                    <span
-                        style="
-                            width: 44px;
-                            height: 44px;
-                            border-radius: 13px;
-                            display: flex;
-                            align-items: center;
-                            justify-content: center;
-                            font-weight: 800;
-                            font-size: 14px;
-                            flex-shrink: 0;
-                        "
-                        :style="{ background: hexToRgba(h.color, 0.14), color: h.color }"
-                        >{{ h.ticker.slice(0, 4) }}</span
-                    >
-                    <div style="flex: 1; min-width: 0">
-                        <div style="font-size: 14px; font-weight: 700">{{ h.name }}</div>
-                        <div style="font-size: 12px; color: #9a9cab; font-weight: 500">
-                            {{ kindLabel(h.kind) }} · {{ unitsFmt(Number(h.units)) }} · Ø {{ eur(Number(h.buy_price))
-                            }}<span v-if="h.quote_source !== 'manual'"> · online</span>
-                        </div>
-                    </div>
-                    <div style="text-align: right">
-                        <div style="font-size: 15px; font-weight: 800">{{ eur(h.value) }}</div>
-                        <div style="font-size: 12.5px; font-weight: 700" :style="{ color: h.gain >= 0 ? '#2ba35a' : '#e8544e' }">
-                            {{ h.gain >= 0 ? '+' : '−' }}{{ eur(h.gain) }} · {{ h.gain >= 0 ? '+' : '−'
-                            }}{{ num(h.cost > 0 ? Math.abs((h.gain / h.cost) * 100) : 0, 1) }}%
-                        </div>
-                    </div>
-                </div>
-                <div v-if="!investments.length" style="padding: 40px 16px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 14px">
-                    Zatiaľ žiadne investície
-                </div>
+                <Link href="/retirement" class="g-card next">
+                    <span><b>Kam to dotiahne do dôchodku?</b> Posuň vklad a uvidíš, ktorým rokom to vyjde.</span>
+                    <ChevronRight :size="18" />
+                </Link>
             </div>
         </div>
 
@@ -910,9 +550,193 @@ function exportCsv() {
 </template>
 
 <style scoped>
+.top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 14px;
+}
+.wait {
+    padding: 60px 0;
+    text-align: center;
+}
+.keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    margin-top: 8px;
+}
+.keys span {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+.keys .fresh {
+    margin-left: auto;
+}
+.keys i {
+    width: 14px;
+    height: 3px;
+    border-radius: 2px;
+}
+.keys .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--g-good-fill);
+}
+.why {
+    margin: 0 0 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--g-line);
+}
+h3 {
+    margin-bottom: 6px;
+    font-size: 13.5px;
+    font-weight: 600;
+}
+.why > div {
+    margin-top: 10px;
+    font-size: 13px;
+}
+.why .ends span {
+    color: var(--g-ink-2);
+}
+.bar {
+    display: block;
+    height: 5px;
+    min-width: 4px;
+    margin-top: 5px;
+    border-radius: 3px;
+}
+b {
+    font-weight: 600;
+}
+.positions {
+    display: flex;
+    flex-direction: column;
+}
+.csv {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.split,
+.made {
+    display: flex;
+    gap: 3px;
+    height: 10px;
+    margin: 16px 0 8px;
+}
+.split span,
+.made span {
+    min-width: 3px;
+    border-radius: 3px;
+    transition: opacity 0.15s;
+}
+.made {
+    margin-top: 24px;
+}
+.made .v {
+    background: var(--g-silver);
+}
+.made .t {
+    background: var(--g-accent);
+}
+.ends {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+}
+.list {
+    margin: 4px -10px 12px;
+}
+.g-row {
+    transition: opacity 0.15s;
+}
+.dim {
+    opacity: 0.4;
+}
+.g-row .name,
+.g-row .sub,
+.g-row .sum {
+    display: block;
+}
+.g-row .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tick {
+    font-size: 11.5px;
+}
+.money {
+    text-align: right;
+}
+.total {
+    display: flex;
+    justify-content: space-between;
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--g-line);
+    color: var(--g-ink-2);
+}
+.race {
+    display: grid;
+    gap: 16px;
+    margin-top: 20px;
+}
+.track {
+    display: block;
+    height: 10px;
+    margin: 7px 0 5px;
+    border-radius: 4px;
+    background: var(--g-track);
+}
+.track i {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+}
+.verdict {
+    margin-top: 18px;
+    font-size: 14px;
+    color: var(--g-ink-2);
+}
+.next {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    color: var(--g-ink-2);
+}
+.next b {
+    color: var(--g-ink);
+}
+.next:hover {
+    background: var(--g-raise);
+}
+.refresh {
+    height: 41px;
+}
+.spin {
+    animation: spin 0.9s linear infinite;
+}
 @keyframes spin {
     to {
         transform: rotate(360deg);
+    }
+}
+@media (max-width: 859.9px) {
+    .refresh {
+        width: 38px;
+        height: 38px;
+        padding: 0;
+    }
+    .refresh span {
+        display: none;
     }
 }
 </style>

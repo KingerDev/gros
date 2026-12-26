@@ -3,8 +3,10 @@ import {
     formatRange,
     gradient,
     hexToRgba,
+    inkOf,
     shift,
     soft,
+    tintOf,
     type Category,
     type CategoryNode,
     type GrosEvent,
@@ -78,6 +80,17 @@ export function useGros() {
         return (n < 0 ? '− ' : '') + eur(n);
     }
 
+    /** Odhad: tri platné číslice bez centov („285 000 €“), nech projekcia nepredstiera presnosť. */
+    function eurAbout(n: number): string {
+        const unit = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.max(1, Math.abs(n)))) - 2));
+        return eur(Math.round(n / unit) * unit).replace(/,00(?=\s)/, '');
+    }
+
+    /** Text zo servera alebo od Clauda: v súkromnom režime sa sumy v ňom skryjú. */
+    function masked(text: string): string {
+        return settings.value.privacyMode ? text.replace(/\d[\d\s.,]*€/g, '••••• €') : text;
+    }
+
     function num(n: number, d = 0): string {
         return new Intl.NumberFormat('sk-SK', { minimumFractionDigits: d, maximumFractionDigits: d }).format(n);
     }
@@ -139,12 +152,16 @@ export function useGros() {
         primarySoft,
         eur,
         eurS,
+        eurAbout,
+        masked,
         num,
         fmtUnits,
         kindLabel,
         formatDate,
         formatRange,
         hexToRgba,
+        inkOf,
+        tintOf,
         gradient,
         shift,
         soft,

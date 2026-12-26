@@ -49,6 +49,8 @@ class HandleInertiaRequests extends Middleware
             'summary' => $user ? $this->summary($user) : null,
             // pravý panel s rozpočtami a cieľmi (pri čiastočnom reloade sa nepočíta)
             'focus' => fn () => $user ? app(FocusPanel::class)->for($user) : null,
+            // príkazové pole (⌘K): kam sa zapíše „obed 12,50"
+            'quick' => fn () => $user ? $this->quick($user) : null,
             'categories' => $user ? $this->categories($user) : [],
             'recentCategoryIds' => $user ? $this->recentCategoryIds($user) : [],
             'events' => $user ? $this->events($user) : [],
@@ -91,6 +93,22 @@ class HandleInertiaRequests extends Middleware
             'portfolio' => $portfolio,
             'netWorth' => $cash + $portfolio + Loan::assetsOf($user) - $debt,
             'accountCount' => $user->accounts()->count(),
+        ];
+    }
+
+    /**
+     * Účty na rýchly zápis; predvolený je ten, z ktorého sa naposledy platilo.
+     *
+     * @return array<string, mixed>
+     */
+    protected function quick(User $user): array
+    {
+        $accounts = $user->accounts()->orderBy('name')->get(['id', 'name']);
+        $last = $user->transactions()->where('type', 'expense')->orderByDesc('date')->orderByDesc('id')->value('account_id');
+
+        return [
+            'accounts' => $accounts,
+            'accountId' => $accounts->contains('id', $last) ? $last : $accounts->first()?->id,
         ];
     }
 

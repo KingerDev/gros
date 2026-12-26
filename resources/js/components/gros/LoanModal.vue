@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CategorySelect from '@/components/gros/CategorySelect.vue';
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { useForm } from '@inertiajs/vue3';
@@ -29,7 +30,7 @@ interface AccountOption {
 const props = defineProps<{ loan?: LoanEdit | null; accounts: AccountOption[] }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { primary, primarySoft, categoryById } = useGros();
+const { categoryById } = useGros();
 const editing = computed(() => !!props.loan);
 const s = (v: number | string | undefined) => (v === 0 || v ? String(v).replace('.', ',') : '');
 
@@ -82,9 +83,9 @@ function segStyle(v: string) {
         borderRadius: '10px',
         fontSize: '14px',
         fontWeight: 700,
-        color: active ? '#20212e' : '#8a8c9a',
-        background: active ? '#fff' : 'transparent',
-        boxShadow: active ? '0 2px 8px rgba(60,55,40,.08)' : 'none',
+        color: active ? 'var(--g-ink)' : 'var(--g-ink-3)',
+        background: active ? 'var(--g-card)' : 'transparent',
+        boxShadow: active ? 'var(--g-shadow-sm)' : 'none',
     };
 }
 
@@ -113,7 +114,7 @@ function destroy() {
 
 <template>
     <Modal :title="editing ? 'Upraviť úver' : 'Nový úver'" @close="emit('close')">
-        <div style="display: flex; gap: 8px; background: #f1efe8; padding: 4px; border-radius: 13px; margin-bottom: 18px">
+        <div style="display: flex; gap: 8px; background: var(--g-track); padding: 4px; border-radius: 13px; margin-bottom: 18px">
             <button type="button" :style="segStyle('owe')" @click="form.kind = 'owe'">Dlžím</button>
             <button type="button" :style="segStyle('lent')" @click="form.kind = 'lent'">Požičal som</button>
         </div>
@@ -124,21 +125,21 @@ function destroy() {
         <div style="display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap">
             <div style="flex: 1; min-width: 130px">
                 <label class="gros-label">{{ balanceLabel }} (€)</label>
-                <input v-model="form.balance" type="text" inputmode="decimal" placeholder="0,00" class="gros-input" style="font-weight: 700" />
+                <input v-model="form.balance" type="text" inputmode="decimal" placeholder="0,00" class="gros-input" style="font-weight: 600" />
             </div>
             <div style="flex: 1; min-width: 130px">
                 <label class="gros-label">Pôvodná suma (€)</label>
-                <input v-model="form.principal" type="text" inputmode="decimal" placeholder="0,00" class="gros-input" style="font-weight: 700" />
+                <input v-model="form.principal" type="text" inputmode="decimal" placeholder="0,00" class="gros-input" style="font-weight: 600" />
             </div>
         </div>
         <div style="display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap">
             <div style="flex: 1; min-width: 120px">
                 <label class="gros-label">Mes. splátka (€)</label>
-                <input v-model="form.payment" type="text" inputmode="decimal" placeholder="0,00" class="gros-input" style="font-weight: 700" />
+                <input v-model="form.payment" type="text" inputmode="decimal" placeholder="0,00" class="gros-input" style="font-weight: 600" />
             </div>
             <div style="flex: 1; min-width: 120px">
                 <label class="gros-label">Úrok (% p.a.)</label>
-                <input v-model="form.rate" type="text" inputmode="decimal" placeholder="0,0" class="gros-input" style="font-weight: 700" />
+                <input v-model="form.rate" type="text" inputmode="decimal" placeholder="0,0" class="gros-input" style="font-weight: 600" />
             </div>
         </div>
         <div style="display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap">
@@ -151,7 +152,7 @@ function destroy() {
                 <input v-model="form.next_payment" type="date" class="gros-input" />
             </div>
         </div>
-        <div v-if="form.errors.started_at" style="color: #e8544e; font-size: 12px; font-weight: 600; margin: -8px 0 16px">
+        <div v-if="form.errors.started_at" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin: -8px 0 16px">
             Začiatok nemôže byť v budúcnosti.
         </div>
         <div v-if="form.kind === 'owe'" style="margin-bottom: 16px">
@@ -164,7 +165,7 @@ function destroy() {
                         inputmode="decimal"
                         placeholder="nevyplnené"
                         class="gros-input"
-                        style="font-weight: 700"
+                        style="font-weight: 600"
                     />
                 </div>
                 <div style="flex: 1; min-width: 130px">
@@ -175,11 +176,11 @@ function destroy() {
                         inputmode="decimal"
                         placeholder="napr. 15"
                         class="gros-input"
-                        style="font-weight: 700"
+                        style="font-weight: 600"
                     />
                 </div>
             </div>
-            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 6px">
+            <div style="font-size: 11.5px; color: var(--g-ink-3); font-weight: 500; margin-top: 6px">
                 Vec, ktorú úver spláca — auto, byt. Ráta sa do čistého imania ako protiváha dlhu. Koľko by si za ňu dnes dostal, nie koľko stála.
             </div>
         </div>
@@ -195,41 +196,9 @@ function destroy() {
             <CategorySelect v-model="form.category_id" :type="categoryType" />
         </div>
         <div v-else style="margin-bottom: 24px"></div>
-        <div style="display: flex; gap: 10px">
-            <button
-                v-if="editing"
-                type="button"
-                style="
-                    flex-shrink: 0;
-                    background: #fdeaea;
-                    color: #e8544e;
-                    font-weight: 800;
-                    font-size: 15px;
-                    padding: 15px 18px;
-                    border-radius: 14px;
-                "
-                @click="destroy"
-            >
-                <svg
-                    width="17"
-                    height="17"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                >
-                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-                </svg>
-            </button>
-            <button
-                type="button"
-                style="flex: 1; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-                :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}`, opacity: form.processing ? 0.7 : 1 }"
-                :disabled="form.processing"
-                @click="submit"
-            >
+        <div class="gros-actions">
+            <ConfirmDelete v-if="editing" big question="Zmazať úver?" @confirm="destroy" />
+            <button type="button" class="gros-submit" :disabled="form.processing" @click="submit">
                 {{ editing ? 'Uložiť zmeny' : 'Pridať úver' }}
             </button>
         </div>

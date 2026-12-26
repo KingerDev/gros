@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import { useGros } from '@/composables/useGros';
+import GrosMark from '@/components/gros/GrosMark.vue';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import { Head } from '@inertiajs/vue3';
-import { nextTick, ref } from 'vue';
+import { ArrowUp } from 'lucide-vue-next';
+import { nextTick, onMounted, ref } from 'vue';
 
 interface Turn {
     role: 'user' | 'assistant';
     content: string;
     steps?: string[];
 }
-
-const { primary, primarySoft, hexToRgba } = useGros();
 
 const examples = [
     'Koľko som tento mesiac minul a na čo najviac?',
@@ -70,7 +69,7 @@ async function ask(text?: string) {
                 const errors = (await r.json()).errors as Record<string, string[]> | undefined;
                 error.value = Object.values(errors ?? {})[0]?.[0] ?? 'Na toto sa nepodarilo odpovedať.';
             } else if (r.status === 419) {
-                error.value = 'Platnosť stránky vypršala — obnov ju a skús to znova.';
+                error.value = 'Platnosť stránky vypršala, obnov ju a skús to znova.';
             } else if (r.status === 429) {
                 error.value = 'Príliš veľa otázok naraz, skús to o chvíľu.';
             } else {
@@ -87,6 +86,14 @@ async function ask(text?: string) {
         void nextTick(() => input.value?.focus());
     }
 }
+
+// Otázka z poľa ⌘K sa položí hneď; z adresy zmizne, nech ju obnovenie stránky neopakuje
+onMounted(() => {
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (!q) return;
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+    void ask(q);
+});
 
 function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -128,169 +135,228 @@ function blocks(text: string): Block[] {
 
 <template>
     <Head title="Asistent" />
-    <GrosLayout title="Asistent" subtitle="Opýtaj sa na svoje peniaze — odpovedá z tvojich dát">
+    <GrosLayout title="Asistent" subtitle="Odpovedá z tvojich dát, nič nemení a rozhovor neukladá">
         <template v-if="turns.length" #action>
-            <button
-                type="button"
-                style="padding: 10px 14px; border-radius: 12px; background: #fff; color: #61637a; font-size: 13px; font-weight: 700"
-                @click="reset"
-            >
-                Nový rozhovor
-            </button>
+            <button type="button" class="g-btn" @click="reset">Nový rozhovor</button>
         </template>
 
-        <div class="gros-rise" style="max-width: 760px; margin: 0 auto">
-            <div v-if="!turns.length" style="background: #fff; border-radius: 20px; padding: 22px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                <div style="font-size: 15px; font-weight: 800; margin-bottom: 4px">Na čo sa môžeš opýtať</div>
-                <div style="font-size: 13px; color: #9a9cab; font-weight: 600; line-height: 1.55; margin-bottom: 14px">
-                    Asistent vidí tvoje transakcie, položky z dokladov, investície, úvery, rozpočty aj ciele. Čísla si vždy vytiahne z aplikácie, nič
-                    nemení a rozhovor sa neukladá.
-                </div>
-                <div style="display: flex; flex-direction: column; gap: 8px">
-                    <button
-                        v-for="e in examples"
-                        :key="e"
-                        type="button"
-                        style="
-                            text-align: left;
-                            padding: 12px 14px;
-                            border-radius: 13px;
-                            background: #f5f4ef;
-                            font-size: 13.5px;
-                            font-weight: 700;
-                            color: #20212e;
-                        "
-                        @click="ask(e)"
-                    >
-                        {{ e }}
-                    </button>
-                </div>
+        <div class="g-page talk" :class="{ blank: !turns.length }">
+            <div v-if="!turns.length" class="hello">
+                <GrosMark :size="64" />
+                <h2 class="font-display">Čo chceš vedieť o svojich peniazoch?</h2>
             </div>
 
-            <div v-else style="display: flex; flex-direction: column; gap: 12px">
+            <div v-else class="turns" aria-live="polite">
                 <template v-for="(t, i) in turns" :key="i">
-                    <div
-                        v-if="t.role === 'user'"
-                        style="
-                            align-self: flex-end;
-                            max-width: 85%;
-                            padding: 11px 15px;
-                            border-radius: 16px 16px 4px 16px;
-                            color: #fff;
-                            font-size: 14px;
-                            font-weight: 600;
-                            white-space: pre-wrap;
-                        "
-                        :style="{ background: primary }"
-                    >
-                        {{ t.content }}
-                    </div>
-                    <div
-                        v-else
-                        style="
-                            align-self: flex-start;
-                            max-width: 100%;
-                            background: #fff;
-                            border-radius: 16px 16px 16px 4px;
-                            padding: 14px 16px;
-                            box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05);
-                        "
-                    >
+                    <p v-if="t.role === 'user'" class="me">{{ t.content }}</p>
+                    <div v-else class="answer">
                         <template v-for="(b, bi) in blocks(t.content)" :key="bi">
-                            <ul v-if="b.list" style="margin: 6px 0; padding-left: 18px; list-style: disc">
-                                <li v-for="(line, li) in b.lines" :key="li" style="font-size: 14px; line-height: 1.55; margin: 3px 0">
+                            <ul v-if="b.list">
+                                <li v-for="(line, li) in b.lines" :key="li">
                                     <template v-for="(p, pi) in line" :key="pi"
-                                        ><strong v-if="p.bold" style="font-weight: 800">{{ p.text }}</strong
+                                        ><strong v-if="p.bold">{{ p.text }}</strong
                                         ><template v-else>{{ p.text }}</template></template
                                     >
                                 </li>
                             </ul>
-                            <p v-else style="font-size: 14px; line-height: 1.6; margin: 0 0 8px">
+                            <p v-else>
                                 <template v-for="(p, pi) in b.lines[0]" :key="pi"
-                                    ><strong v-if="p.bold" style="font-weight: 800">{{ p.text }}</strong
+                                    ><strong v-if="p.bold">{{ p.text }}</strong
                                     ><template v-else>{{ p.text }}</template></template
                                 >
                             </p>
                         </template>
-                        <details v-if="t.steps?.length" style="margin-top: 6px">
-                            <summary style="font-size: 11.5px; font-weight: 700; color: #9a9cab; cursor: pointer">
-                                Z čoho to vychádza ({{ t.steps.length }})
-                            </summary>
-                            <div
-                                v-for="(s, si) in t.steps"
-                                :key="si"
-                                style="font-size: 11.5px; font-weight: 600; color: #9a9cab; margin-top: 4px; line-height: 1.45"
-                            >
-                                {{ s }}
-                            </div>
+                        <details v-if="t.steps?.length" class="g-note">
+                            <summary>Z čoho to vychádza</summary>
+                            <p v-for="(s, si) in t.steps" :key="si">{{ s }}</p>
                         </details>
                     </div>
                 </template>
+                <p v-if="busy" class="g-note busy"><i></i>Pozerám sa do tvojich dát</p>
+            </div>
 
-                <div
-                    v-if="busy"
-                    style="
-                        align-self: flex-start;
-                        background: #fff;
-                        border-radius: 16px;
-                        padding: 12px 16px;
-                        font-size: 13px;
-                        font-weight: 700;
-                        color: #9a9cab;
-                    "
-                >
-                    Pozerám sa do tvojich dát…
+            <div class="ask">
+                <p v-if="error" class="g-note g-bad" role="alert">{{ error }}</p>
+                <div class="field">
+                    <textarea
+                        ref="input"
+                        v-model="question"
+                        rows="1"
+                        maxlength="1000"
+                        placeholder="Napíš otázku"
+                        aria-label="Otázka pre asistenta"
+                        :disabled="busy"
+                        @keydown="onKey"
+                    ></textarea>
+                    <button type="button" aria-label="Opýtať sa" :disabled="busy || !question.trim()" @click="ask()">
+                        <ArrowUp :size="19" :stroke-width="2.4" />
+                    </button>
                 </div>
             </div>
 
-            <div v-if="error" style="color: #e8544e; font-size: 12.5px; font-weight: 700; margin-top: 12px">{{ error }}</div>
-
-            <div
-                style="
-                    display: flex;
-                    align-items: flex-end;
-                    gap: 10px;
-                    background: #fff;
-                    border-radius: 18px;
-                    padding: 10px 10px 10px 16px;
-                    margin-top: 14px;
-                    box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05);
-                "
-                :style="{ outline: `2px solid ${hexToRgba(primary, 0.12)}` }"
-            >
-                <textarea
-                    ref="input"
-                    v-model="question"
-                    rows="1"
-                    maxlength="1000"
-                    placeholder="Napíš otázku…"
-                    style="
-                        flex: 1;
-                        resize: none;
-                        border: 0;
-                        outline: none;
-                        background: transparent;
-                        font-size: 14.5px;
-                        font-weight: 600;
-                        line-height: 1.5;
-                        padding: 8px 0;
-                        max-height: 140px;
-                        field-sizing: content;
-                    "
-                    :disabled="busy"
-                    @keydown="onKey"
-                ></textarea>
-                <button
-                    type="button"
-                    style="color: #fff; font-weight: 800; font-size: 14px; padding: 11px 16px; border-radius: 13px; flex-shrink: 0"
-                    :style="{ background: primary, boxShadow: `0 8px 18px ${primarySoft}`, opacity: busy || !question.trim() ? 0.5 : 1 }"
-                    :disabled="busy || !question.trim()"
-                    @click="ask()"
-                >
-                    Opýtať sa
-                </button>
+            <div v-if="!turns.length" class="examples">
+                <button v-for="e in examples" :key="e" type="button" @click="ask(e)">{{ e }}</button>
             </div>
-            <div ref="bottom" style="height: 8px"></div>
+            <div ref="bottom"></div>
         </div>
     </GrosLayout>
 </template>
+
+<style scoped>
+.talk {
+    display: flex;
+    flex-direction: column;
+    max-width: 760px;
+    min-height: calc(100dvh - 180px);
+    margin: 0 auto;
+}
+.blank {
+    justify-content: center;
+    padding-bottom: 8vh;
+}
+.hello {
+    display: grid;
+    justify-items: center;
+    gap: 18px;
+    margin-bottom: 26px;
+    text-align: center;
+}
+.hello h2 {
+    font-size: clamp(23px, 4cqi, 32px);
+    font-weight: 700;
+    letter-spacing: -0.8px;
+    text-wrap: balance;
+}
+.turns {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 22px;
+    padding-bottom: 26px;
+}
+.me {
+    align-self: flex-end;
+    max-width: 82%;
+    padding: 11px 16px;
+    border-radius: 18px 18px 5px 18px;
+    background: var(--g-accent-bg);
+    white-space: pre-wrap;
+}
+.answer {
+    font-size: 15px;
+    line-height: 1.65;
+}
+.answer > * + * {
+    margin-top: 10px;
+}
+.answer ul {
+    display: grid;
+    gap: 5px;
+    padding-left: 19px;
+    list-style: disc;
+}
+.answer li::marker {
+    color: var(--g-ink-4);
+}
+strong {
+    font-weight: 600;
+}
+summary {
+    cursor: pointer;
+}
+details p {
+    margin-top: 5px;
+}
+.busy {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+.busy i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--g-accent);
+    animation: beat 1.1s ease-in-out infinite alternate;
+}
+@keyframes beat {
+    to {
+        opacity: 0.25;
+        transform: scale(0.7);
+    }
+}
+.ask {
+    position: sticky;
+    bottom: 0;
+    padding: 10px 0 18px;
+    background: linear-gradient(transparent, var(--g-bg) 14px);
+}
+.ask .g-note {
+    margin-bottom: 8px;
+}
+.field {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 7px 7px 7px 18px;
+    border: 1px solid var(--g-line-2);
+    border-radius: 20px;
+    background: var(--g-card);
+    box-shadow: var(--g-shadow);
+}
+.field:focus-within {
+    border-color: var(--g-accent);
+}
+textarea {
+    flex: 1;
+    field-sizing: content;
+    max-height: 170px;
+    padding: 9px 0;
+    border: 0;
+    background: none;
+    font-size: 16px;
+    line-height: 1.4;
+    color: var(--g-ink);
+    outline: none;
+    resize: none;
+}
+textarea::placeholder {
+    color: var(--g-ink-3);
+}
+.field button {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    place-items: center;
+    border-radius: 14px;
+    background: var(--g-primary);
+    color: #fff;
+}
+.field button:disabled {
+    background: var(--g-seg);
+    color: var(--g-ink-4);
+}
+.examples {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+.examples button {
+    padding: 9px 15px;
+    border-radius: 14px;
+    background: var(--g-card);
+    box-shadow: var(--g-shadow-sm);
+    font-size: 13.5px;
+    color: var(--g-ink-2);
+    text-align: left;
+}
+.examples button:hover {
+    color: var(--g-ink);
+}
+@media (max-width: 859.9px) {
+    .ask {
+        bottom: calc(76px + env(safe-area-inset-bottom));
+    }
+}
+</style>

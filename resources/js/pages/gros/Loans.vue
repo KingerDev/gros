@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import AddButton from '@/components/gros/AddButton.vue';
 import LoanModal from '@/components/gros/LoanModal.vue';
+import RangeInput from '@/components/gros/RangeInput.vue';
+import TimeChart from '@/components/gros/TimeChart.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import { parseDay } from '@/lib/days';
+import { isoDate } from '@/lib/quickEntry';
 import { Head, router } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 
@@ -56,32 +60,72 @@ const props = defineProps<{
     };
 }>();
 
-const { eur, num, primary, primarySoft, hexToRgba, formatDate } = useGros();
+const { eur, num, formatDate, inkOf, tintOf } = useGros();
+
+const plans = computed(() => props.plan.loans);
+
+// ── Kedy budeš bez dlhov ─────────────────────────────────────────────────
+const lastPayoff = computed(() => {
+    const dates = Object.values(plans.value).map((p) => (p.ok ? p.payoff_date : null));
+    return dates.length && dates.every((d) => d) ? (dates as string[]).sort().at(-1)! : null;
+});
+const fmtMonth = new Intl.DateTimeFormat('sk-SK', { month: 'long', year: 'numeric' });
+const monthName = (iso: string) => fmtMonth.format(parseDay(iso));
+const interestLeft = computed(() => Object.values(plans.value).reduce((s, p) => s + (p.ok ? p.total_interest : 0), 0));
+
+// ── Čo spravia peniaze navyše ────────────────────────────────────────────
+const debts = computed(() => props.loans.filter((l) => l.kind === 'owe' && plans.value[l.id]?.ok));
+const chosen = ref<number | null>(null);
+const loan = computed(() => debts.value.find((l) => l.id === (chosen.value ?? props.plan.priority_id)) ?? debts.value[0] ?? null);
+const current = computed(() => (loan.value ? plans.value[loan.value.id] : null));
 
 const extra = ref(props.plan.extra);
+const extraMax = computed(() => Math.max(300, Math.ceil((Number(loan.value?.payment ?? 0) * 2) / 50) * 50));
+const safeExtra = computed(() => Math.max(0, Number(extra.value) || 0));
 
-/** Prepočet beží na serveri — umorovanie je iteratívne, nie vzorec. */
-function reloadPlan() {
-    router.get('/loans', { extra: extra.value }, { preserveScroll: true, preserveState: true, replace: true, only: ['plan'] });
+/** Zostatok úveru po každej splátke až do nuly (rovnaký postup ako na serveri). */
+function curve(l: Loan, add: number): number[] {
+    const rate = Number(l.rate) / 100 / 12;
+    const pay = Number(l.payment) + add;
+    const out = [Number(l.balance)];
+    while (out[out.length - 1] > 0.005 && out.length < 1200) out.push(Math.max(0, out[out.length - 1] * (1 + rate) - pay));
+    return out;
 }
-
-let extraTimer: ReturnType<typeof setTimeout> | undefined;
-watch(extra, () => {
-    clearTimeout(extraTimer);
-    extraTimer = setTimeout(reloadPlan, 400);
+const curves = computed(() => {
+    if (!loan.value) return null;
+    const base = curve(loan.value, 0);
+    const fast = curve(loan.value, safeExtra.value);
+    const start = parseDay(loan.value.next_payment.slice(0, 10));
+    return {
+        base,
+        fast: base.map((_, i) => fast[i] ?? 0),
+        saved: base.length - fast.length,
+        interest:
+            base.reduce((s, v) => s + v, 0) * (Number(loan.value.rate) / 1200) - fast.reduce((s, v) => s + v, 0) * (Number(loan.value.rate) / 1200),
+        // bod 0 je dnešok, ďalšie sú po jednotlivých splátkach
+        dates: base.map((_, i) => (i === 0 ? isoDate(new Date()) : isoDate(new Date(start.getFullYear(), start.getMonth() + i - 1, 1)))),
+        end: isoDate(new Date(start.getFullYear(), start.getMonth() + Math.max(0, fast.length - 2), 1)),
+    };
 });
-
-function planFor(l: Loan): LoanPlan | null {
-    return props.plan.loans[l.id] ?? null;
-}
-
-/** Dlhy, pri ktorých má porovnanie „splatiť vs. investovať" zmysel. */
-const debtsWithPlan = computed(() =>
-    props.loans
-        .filter((l) => l.kind === 'owe')
-        .map((l) => ({ loan: l, plan: planFor(l) }))
-        .filter((x): x is { loan: Loan; plan: LoanPlan } => Boolean(x.plan?.ok && x.plan.compare)),
+const points = computed(() =>
+    (curves.value?.fast ?? []).map((value, i) => ({
+        value,
+        label: `${Number(curves.value!.dates[i].slice(5, 7))}/${curves.value!.dates[i].slice(0, 4)}`,
+    })),
 );
+const describe = (i: number) =>
+    `${i ? monthName(curves.value!.dates[i]) : 'Dnes'}\nS príplatkom ${eur(curves.value!.fast[i])}\nBez neho ${eur(curves.value!.base[i])}`;
+
+/** Krivka sa kreslí hneď tu; porovnanie s investovaním ráta server. */
+let extraTimer: ReturnType<typeof setTimeout> | undefined;
+watch(safeExtra, (v) => {
+    clearTimeout(extraTimer);
+    if (v < 10 || v > 10_000) return;
+    extraTimer = setTimeout(
+        () => router.get('/loans', { extra: Math.round(v) }, { preserveScroll: true, preserveState: true, replace: true, only: ['plan'] }),
+        250,
+    );
+});
 
 function monthsLabel(months: number): string {
     const y = Math.floor(months / 12);
@@ -93,11 +137,9 @@ function monthsLabel(months: number): string {
 
 const modalOpen = ref(false);
 const editLoan = ref<Loan | null>(null);
-
 const sortedLoans = computed(() =>
     [...props.loans].sort((a, b) => (a.kind === b.kind ? (a.next_payment < b.next_payment ? -1 : 1) : a.kind === 'owe' ? -1 : 1)),
 );
-
 function openNew() {
     editLoan.value = null;
     modalOpen.value = true;
@@ -106,363 +148,353 @@ function openEdit(l: Loan) {
     editLoan.value = l;
     modalOpen.value = true;
 }
-
 function paidPct(l: Loan): number {
     const p = Number(l.principal);
     return p > 0 ? Math.max(0, Math.min(100, ((p - Number(l.balance)) / p) * 100)) : 0;
-}
-function showProgress(l: Loan): boolean {
-    return l.kind === 'owe' && Number(l.principal) > Number(l.balance);
 }
 </script>
 
 <template>
     <Head title="Úvery" />
-    <GrosLayout title="Úvery" subtitle="Dlhy a požičané peniaze">
+    <GrosLayout title="Úvery" subtitle="Koľko dlžíš a kedy to skončí">
         <template #action>
             <AddButton label="Pridať úver" @click="openNew" />
         </template>
 
-        <div class="gros-rise">
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px">
-                <div
-                    style="
-                        background: linear-gradient(135deg, #e8544e, #f0692a);
-                        border-radius: 20px;
-                        padding: 22px;
-                        color: #fff;
-                        box-shadow: 0 16px 34px rgba(232, 84, 78, 0.32);
-                    "
-                >
-                    <div style="font-size: 13px; font-weight: 600; opacity: 0.9">Celkovo dlžím</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 30px; letter-spacing: -1px; margin-top: 8px">
-                        {{ eur(totals.owed) }}
-                    </div>
-                </div>
-                <div style="background: #fff; border-radius: 20px; padding: 22px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 13px; font-weight: 600; color: #8a8c9a">Požičal som</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 30px; letter-spacing: -1px; margin-top: 8px; color: #2ba35a">
-                        {{ eur(totals.lent) }}
-                    </div>
-                </div>
-                <div style="background: #fff; border-radius: 20px; padding: 22px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 13px; font-weight: 600; color: #8a8c9a">Mesačné splátky</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 30px; letter-spacing: -1px; margin-top: 8px">
-                        {{ eur(totals.monthlyPayment) }}
-                    </div>
-                </div>
+        <div class="g-page gros-rise">
+            <div v-if="!loans.length" class="g-card g-empty">
+                <strong>Žiadne úvery ani pôžičky</strong>
+                <p>Pridaj hypotéku, lízing alebo peniaze, ktoré máš u niekoho požičané. Groš spočíta, kedy budú splatené a čo stoja úroky.</p>
+                <button type="button" class="g-btn primary" @click="openNew">Pridať úver</button>
             </div>
 
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 2px 12px">
-                <div class="font-display" style="font-weight: 700; font-size: 17px">Prehľad úverov</div>
-                <button
-                    type="button"
-                    style="
-                        display: flex;
-                        align-items: center;
-                        gap: 6px;
-                        color: #fff;
-                        font-weight: 700;
-                        font-size: 13px;
-                        padding: 9px 14px;
-                        border-radius: 11px;
-                        white-space: nowrap;
-                    "
-                    :style="{ background: primary, boxShadow: `0 6px 14px ${primarySoft}` }"
-                    @click="openNew"
-                >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-                        <path d="M12 5v14M5 12h14" />
-                    </svg>
-                    Pridať úver
-                </button>
-            </div>
-
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px">
-                <div
-                    v-for="l in sortedLoans"
-                    :key="l.id"
-                    style="
-                        background: #fff;
-                        border-radius: 20px;
-                        padding: 20px;
-                        box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05);
-                        position: relative;
-                        overflow: hidden;
-                        cursor: pointer;
-                    "
-                    @click="openEdit(l)"
-                >
-                    <div style="position: absolute; top: 0; left: 0; right: 0; height: 5px" :style="{ background: l.color }"></div>
-                    <div style="display: flex; align-items: center; gap: 12px">
-                        <span
-                            style="
-                                width: 44px;
-                                height: 44px;
-                                border-radius: 13px;
-                                display: flex;
-                                align-items: center;
-                                justify-content: center;
-                                font-weight: 800;
-                                font-size: 18px;
-                                flex-shrink: 0;
-                            "
-                            :style="{ background: hexToRgba(l.color, 0.14), color: l.color }"
-                            >{{ l.name[0] }}</span
-                        >
-                        <div style="flex: 1; min-width: 0">
-                            <div style="font-size: 15px; font-weight: 700">{{ l.name }}</div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 500">{{ l.kind === 'owe' ? 'Dlžím' : 'Požičal som' }}</div>
-                        </div>
-                        <span
-                            style="font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 20px"
-                            :style="{ color: l.color, background: hexToRgba(l.color, 0.14) }"
-                            >{{ Number(l.rate) ? num(Number(l.rate), 1) + ' % p.a.' : 'bez úroku' }}</span
-                        >
-                    </div>
-                    <div style="display: flex; align-items: flex-end; justify-content: space-between; margin-top: 16px">
+            <template v-else>
+                <section class="g-card">
+                    <div class="top">
                         <div>
-                            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">
-                                {{ l.kind === 'owe' ? 'Zostáva splatiť' : 'Má mi vrátiť' }}
-                            </div>
-                            <div class="font-display" style="font-weight: 800; font-size: 24px; letter-spacing: -0.7px; margin-top: 2px">
-                                {{ eur(Number(l.balance)) }}
-                            </div>
+                            <p class="g-lead">{{ totals.owed ? 'Ešte dlžíš' : 'Nedlžíš nič' }}</p>
+                            <p class="g-hero">{{ eur(totals.owed) }}</p>
+                            <p v-if="lastPayoff" class="g-note">
+                                Bez dlhov budeš v mesiaci <b>{{ monthName(lastPayoff) }}</b
+                                >.
+                            </p>
                         </div>
-                        <div style="text-align: right">
-                            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">Mes. splátka</div>
-                            <div style="font-size: 15px; font-weight: 800; margin-top: 2px">
-                                {{ Number(l.payment) ? eur(Number(l.payment)) : '—' }}
+                        <div class="g-stats">
+                            <div v-if="totals.monthlyPayment">
+                                <p>Splátky mesačne</p>
+                                <p class="g-figure">{{ eur(totals.monthlyPayment) }}</p>
                             </div>
-                        </div>
-                    </div>
-                    <template v-if="showProgress(l)">
-                        <div style="height: 8px; background: #f1efe8; border-radius: 5px; overflow: hidden; margin-top: 14px">
-                            <div :style="{ height: '100%', width: paidPct(l).toFixed(1) + '%', background: l.color, borderRadius: '5px' }"></div>
-                        </div>
-                        <div
-                            style="
-                                display: flex;
-                                justify-content: space-between;
-                                font-size: 11.5px;
-                                font-weight: 600;
-                                color: #9a9cab;
-                                margin-top: 7px;
-                            "
-                        >
-                            <span>Splatené {{ num(paidPct(l)) }}%</span>
-                            <span>z {{ eur(Number(l.principal)) }}</span>
-                        </div>
-                    </template>
-                    <div v-if="l.kind === 'owe' && l.asset_value_now" style="font-size: 11.5px; color: #6a6c7a; font-weight: 600; margin-top: 12px">
-                        Hodnota majetku <strong style="color: #20212e">{{ eur(l.asset_value_now) }}</strong>
-                        <template v-if="Number(l.asset_value_now) !== Number(l.balance)">
-                            · {{ Number(l.asset_value_now) >= Number(l.balance) ? 'nad dlhom o' : 'pod dlhom o' }}
-                            {{ eur(Math.abs(Number(l.asset_value_now) - Number(l.balance))) }}
-                        </template>
-                    </div>
-                    <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 12px; display: flex; align-items: center; gap: 6px">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                            <rect x="4" y="5" width="16" height="16" rx="3" />
-                            <path d="M4 10h16M9 3v4M15 3v4" />
-                        </svg>
-                        {{ (l.kind === 'owe' ? 'Ďalšia splátka ' : 'Termín vrátenia ') + formatDate(l.next_payment) }}
-                    </div>
-
-                    <!-- kedy to bude splatené a čo to celé stojí -->
-                    <div
-                        v-if="planFor(l)?.ok"
-                        style="border-top: 1px solid #f1efe8; margin-top: 12px; padding-top: 12px; display: flex; flex-wrap: wrap; gap: 16px"
-                    >
-                        <div>
-                            <div style="font-size: 11px; font-weight: 700; color: #8a8c9a">Doplatené</div>
-                            <div style="font-size: 13.5px; font-weight: 800; margin-top: 2px">
-                                {{ formatDate((planFor(l) as LoanPlan).payoff_date) }}
+                            <div v-if="interestLeft > 0">
+                                <p>Úroky do konca</p>
+                                <p class="g-figure">{{ eur(interestLeft) }}</p>
                             </div>
-                            <div style="font-size: 11px; color: #9a9cab; font-weight: 600; margin-top: 1px">
-                                o {{ monthsLabel((planFor(l) as LoanPlan).months) }}
-                            </div>
-                        </div>
-                        <div v-if="(planFor(l) as LoanPlan).total_interest > 0">
-                            <div style="font-size: 11px; font-weight: 700; color: #8a8c9a">Zaplatíš na úrokoch</div>
-                            <div style="font-size: 13.5px; font-weight: 800; margin-top: 2px; color: #e8544e">
-                                {{ eur((planFor(l) as LoanPlan).total_interest) }}
-                            </div>
-                            <div style="font-size: 11px; color: #9a9cab; font-weight: 600; margin-top: 1px">
-                                spolu {{ eur((planFor(l) as LoanPlan).total_paid) }}
+                            <div v-if="totals.lent">
+                                <p>Dlžia tebe</p>
+                                <p class="g-figure">{{ eur(totals.lent) }}</p>
                             </div>
                         </div>
                     </div>
-                    <div
-                        v-else-if="planFor(l) && !(planFor(l) as LoanPlan).ok"
-                        style="
-                            border-top: 1px solid #f1efe8;
-                            margin-top: 12px;
-                            padding-top: 12px;
-                            font-size: 11.5px;
-                            font-weight: 700;
-                            color: #c0453f;
-                        "
-                    >
-                        {{ (planFor(l) as LoanPlan).reason }}
-                    </div>
-                </div>
+                </section>
 
-                <button
-                    type="button"
-                    style="
-                        border: 2px dashed #dcdace;
-                        border-radius: 20px;
-                        padding: 20px;
-                        background: transparent;
-                        color: #9a9cab;
-                        font-weight: 700;
-                        font-size: 14px;
-                        display: flex;
-                        flex-direction: column;
-                        align-items: center;
-                        justify-content: center;
-                        gap: 8px;
-                        min-height: 150px;
-                    "
-                    @click="openNew"
-                >
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-                        <path d="M12 5v14M5 12h14" />
-                    </svg>
-                    Pridať úver
-                </button>
-            </div>
-
-            <!-- Doplatiť skôr, alebo investovať? -->
-            <div
-                v-if="debtsWithPlan.length"
-                style="background: #fff; border-radius: 20px; padding: 22px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05); margin-top: 14px"
-            >
-                <div class="font-display" style="font-weight: 700; font-size: 17px; letter-spacing: -0.3px">Doplatiť skôr, alebo investovať?</div>
-                <div style="font-size: 12.5px; color: #8a8c9a; font-weight: 600; line-height: 1.6; margin-top: 6px">
-                    Keby ti mesačne zvýšilo niečo navyše — má to ísť na splátku, alebo do portfólia? Obe cesty porovnávame k tomu istému dátumu, kedy
-                    by úver skončil aj bez mimoriadnych splátok. Vtedy si v oboch prípadoch bez dlhu, takže rozhoduje len to, čo zostane v portfóliu.
-                    Portfólio počíta s očakávaným výnosom {{ num(plan.expected_return, 1) }} % ročne ({{ num(plan.real_return, 0) }} % po inflácii +
-                    {{ num(plan.inflation, 0) }} % inflácia) — nominálne, rovnako ako úrok úveru.
-                </div>
-
-                <div style="display: flex; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap">
-                    <label style="font-size: 12.5px; font-weight: 700; color: #8a8c9a">Voľných navyše mesačne</label>
-                    <input
-                        v-model.number="extra"
-                        type="number"
-                        min="10"
-                        max="10000"
-                        step="10"
-                        style="
-                            width: 120px;
-                            background: #f7f6f2;
-                            border: 1.5px solid #eceae2;
-                            border-radius: 12px;
-                            padding: 10px 12px;
-                            font-size: 14.5px;
-                            font-weight: 700;
-                            color: #20212e;
-                            outline: none;
-                        "
-                    />
-                </div>
-
-                <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px">
-                    <div v-for="d in debtsWithPlan" :key="d.loan.id" style="background: #f7f6f2; border-radius: 14px; padding: 16px 18px">
-                        <div style="display: flex; align-items: center; gap: 9px; flex-wrap: wrap">
-                            <span style="width: 9px; height: 9px; border-radius: 3px" :style="{ background: d.loan.color }"></span>
-                            <span style="font-size: 14px; font-weight: 800">{{ d.loan.name }}</span>
-                            <span style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">
-                                {{ Number(d.loan.rate) ? num(Number(d.loan.rate), 1) + ' % p.a.' : 'bez úroku' }}
-                            </span>
-                            <span
-                                v-if="plan.priority_id === d.loan.id"
-                                style="
-                                    font-size: 10.5px;
-                                    font-weight: 800;
-                                    color: #c0453f;
-                                    background: #fdeaea;
-                                    padding: 3px 8px;
-                                    border-radius: 20px;
-                                    text-transform: uppercase;
-                                    letter-spacing: 0.3px;
-                                "
-                                >Najdrahší dlh</span
+                <section v-if="loan && curves && current" class="g-card what">
+                    <div class="g-head">
+                        <h2>Čo spraví vyššia splátka</h2>
+                        <div v-if="debts.length > 1" class="g-chips">
+                            <button
+                                v-for="d in debts"
+                                :key="d.id"
+                                type="button"
+                                class="g-chip"
+                                :class="{ on: d.id === loan.id }"
+                                @click="chosen = d.id"
                             >
-                        </div>
-
-                        <div v-if="d.plan.with_extra" style="font-size: 12px; font-weight: 600; color: #6a6c7a; margin-top: 10px; line-height: 1.55">
-                            S {{ eur(extra) }} navyše by bol úver splatený o {{ monthsLabel(d.plan.with_extra.months_saved) }} skôr, už
-                            {{ formatDate(d.plan.with_extra.payoff_date)
-                            }}<template v-if="d.plan.with_extra.interest_saved > 0">
-                                — a ušetríš {{ eur(d.plan.with_extra.interest_saved) }} na úrokoch</template
-                            >.
-                        </div>
-
-                        <div style="display: flex; flex-wrap: wrap; gap: 22px; margin-top: 14px">
-                            <div>
-                                <div style="font-size: 11px; font-weight: 700; color: #8a8c9a">Splácať skôr</div>
-                                <div class="font-display" style="font-weight: 800; font-size: 20px; margin-top: 3px">
-                                    {{ eur(d.plan.compare!.repay_first) }}
-                                </div>
-                                <div style="font-size: 11px; color: #9a9cab; font-weight: 600; margin-top: 2px">v portfóliu po doplatení</div>
-                            </div>
-                            <div>
-                                <div style="font-size: 11px; font-weight: 700; color: #8a8c9a">Investovať hneď</div>
-                                <div class="font-display" style="font-weight: 800; font-size: 20px; margin-top: 3px">
-                                    {{ eur(d.plan.compare!.invest_first) }}
-                                </div>
-                                <div style="font-size: 11px; color: #9a9cab; font-weight: 600; margin-top: 2px">ak trh prinesie očakávané</div>
-                            </div>
-                            <div>
-                                <div style="font-size: 11px; font-weight: 700; color: #8a8c9a">Merané k</div>
-                                <div class="font-display" style="font-weight: 800; font-size: 20px; margin-top: 3px">
-                                    {{ formatDate(d.plan.payoff_date) }}
-                                </div>
-                                <div style="font-size: 11px; color: #9a9cab; font-weight: 600; margin-top: 2px">
-                                    o {{ monthsLabel(d.plan.months) }}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div
-                            style="
-                                display: flex;
-                                align-items: flex-start;
-                                gap: 9px;
-                                border-radius: 12px;
-                                padding: 11px 14px;
-                                margin-top: 14px;
-                                font-size: 12.5px;
-                                font-weight: 600;
-                                line-height: 1.55;
-                                background: #fff;
-                                color: #6a6c7a;
-                            "
-                        >
-                            <span style="font-size: 15px">⚖️</span>
-                            <span>
-                                Splácaním máš <b style="color: #20212e">istých {{ num(d.plan.compare!.guaranteed_return, 1) }} %</b>, investovaním
-                                <b style="color: #20212e">očakávaných ~{{ num(d.plan.compare!.expected_return, 1) }} %</b>, ktoré môžu vyjsť aj menej.
-                                <template v-if="d.plan.compare!.advantage > 0">
-                                    Ak sa očakávanie naplní, investovanie vychádza o {{ eur(d.plan.compare!.advantage) }} lepšie.
-                                </template>
-                                <template v-else>
-                                    Splácanie vychádza lepšie o {{ eur(Math.abs(d.plan.compare!.advantage)) }} aj bez rizika.
-                                </template>
-                            </span>
+                                {{ d.name }}
+                            </button>
                         </div>
                     </div>
-                </div>
 
-                <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; line-height: 1.6; margin-top: 14px">
-                    Keď sú si čísla blízko, je splatenie dlhu pokojnejšia voľba — istota má tiež cenu. A pred oboma patrí núdzový fond.
+                    <div class="g-grid" style="margin-top: 16px; gap: 24px">
+                        <div class="c5 controls">
+                            <p class="g-lead">Navyše každý mesiac</p>
+                            <div class="amount">
+                                <input
+                                    v-model.number="extra"
+                                    type="number"
+                                    min="10"
+                                    max="10000"
+                                    step="10"
+                                    aria-label="Suma navyše v eurách"
+                                    :style="{ width: String(extra).length * 0.95 + 'ch' }"
+                                />
+                                <span>€</span>
+                            </div>
+                            <RangeInput v-model="extra" :min="10" :max="extraMax" :step="10" label="Navyše každý mesiac" />
+                            <p class="result">
+                                <template v-if="curves.saved > 0">
+                                    {{ loan.name }} skončí o <b>{{ monthsLabel(curves.saved) }}</b> skôr, už v mesiaci {{ monthName(curves.end)
+                                    }}<template v-if="curves.interest > 0.5">
+                                        a na úrokoch ušetríš <b class="g-good">{{ eur(curves.interest) }}</b></template
+                                    >.
+                                </template>
+                                <template v-else>Táto suma úver o celý mesiac neskráti.</template>
+                            </p>
+                        </div>
+                        <div class="c7">
+                            <TimeChart
+                                :points="points"
+                                :lines="[{ values: curves.base }]"
+                                :height="210"
+                                from-zero
+                                :name="`Zostatok úveru ${loan.name}`"
+                                :describe="describe"
+                            />
+                            <p class="keys g-note">
+                                <span><i style="background: var(--g-accent)"></i>s príplatkom</span>
+                                <span><i style="background: var(--g-silver)"></i>podľa zmluvy</span>
+                            </p>
+                        </div>
+                    </div>
+
+                    <div v-if="current.compare" class="versus">
+                        <h3>Alebo tie peniaze radšej investovať?</h3>
+                        <p class="g-note">
+                            Obe cesty sa porovnávajú k {{ formatDate(current.payoff_date) }}, keď by úver skončil sám. Vtedy si v oboch bez dlhu a
+                            rozhoduje, čo zostane v portfóliu.
+                        </p>
+                        <div class="two">
+                            <div class="g-tile">
+                                <p class="g-lead">Najprv splatiť</p>
+                                <p class="g-figure">{{ eur(current.compare.repay_first) }}</p>
+                                <p class="g-note">istých {{ num(current.compare.guaranteed_return, 1) }} % ročne</p>
+                            </div>
+                            <div class="g-tile">
+                                <p class="g-lead">Hneď investovať</p>
+                                <p class="g-figure">{{ eur(current.compare.invest_first) }}</p>
+                                <p class="g-note">
+                                    čaká sa {{ num(current.compare.expected_return, 1) }} % ročne ({{ num(plan.real_return, 0) }} % a inflácia
+                                    {{ num(plan.inflation, 0) }} %), môže byť aj menej
+                                </p>
+                            </div>
+                        </div>
+                        <p class="result">
+                            <template v-if="current.compare.advantage > 0">
+                                Ak sa očakávanie naplní, investovanie vyjde o {{ eur(current.compare.advantage) }} lepšie. Keď sú čísla blízko seba,
+                                splatenie je pokojnejšia voľba.
+                            </template>
+                            <template v-else> Splatenie vychádza o {{ eur(Math.abs(current.compare.advantage)) }} lepšie, a to bez rizika. </template>
+                            Pred oboma patrí núdzová rezerva.
+                        </p>
+                    </div>
+                </section>
+
+                <div class="cards">
+                    <article v-for="l in sortedLoans" :key="l.id" class="g-card loan">
+                        <div class="who">
+                            <span class="g-avatar" :style="{ background: tintOf(l.color), color: inkOf(l.color) }">{{ l.name[0] }}</span>
+                            <div class="grow">
+                                <h2>
+                                    <button type="button" @click="openEdit(l)">{{ l.name }}</button>
+                                </h2>
+                                <p class="g-note">
+                                    {{ l.kind === 'owe' ? 'Dlžíš' : 'Dlžia tebe' }} ·
+                                    {{ Number(l.rate) ? num(Number(l.rate), 1) + ' % ročne' : 'bez úroku' }}
+                                </p>
+                            </div>
+                            <span v-if="debts.length > 1 && plan.priority_id === l.id" class="g-pill bad">Najdrahší dlh</span>
+                        </div>
+                        <p class="g-figure big">{{ eur(Number(l.balance)) }}</p>
+                        <template v-if="Number(l.principal) > Number(l.balance)">
+                            <div class="track"><i :style="{ width: paidPct(l) + '%' }"></i></div>
+                            <p class="g-note split">
+                                <span>{{ l.kind === 'owe' ? 'splatené' : 'vrátené' }} {{ num(paidPct(l)) }} %</span
+                                ><span>z {{ eur(Number(l.principal)) }}</span>
+                            </p>
+                        </template>
+                        <dl>
+                            <div v-if="Number(l.payment)">
+                                <dt>Splátka</dt>
+                                <dd>{{ eur(Number(l.payment)) }}</dd>
+                            </div>
+                            <div>
+                                <dt>{{ l.kind === 'owe' ? 'Ďalšia splátka' : 'Termín vrátenia' }}</dt>
+                                <dd>{{ formatDate(l.next_payment) }}</dd>
+                            </div>
+                            <template v-if="plans[l.id]?.ok">
+                                <div>
+                                    <dt>Splatené bude</dt>
+                                    <dd>{{ formatDate(plans[l.id].payoff_date) }}, o {{ monthsLabel(plans[l.id].months) }}</dd>
+                                </div>
+                                <div v-if="plans[l.id].total_interest > 0">
+                                    <dt>Úroky do konca</dt>
+                                    <dd>{{ eur(plans[l.id].total_interest) }}</dd>
+                                </div>
+                            </template>
+                            <div v-if="l.kind === 'owe' && l.asset_value_now">
+                                <dt>Hodnota majetku</dt>
+                                <dd>{{ eur(l.asset_value_now) }}</dd>
+                            </div>
+                        </dl>
+                        <p v-if="plans[l.id] && !plans[l.id].ok" class="g-note g-bad">{{ plans[l.id].reason }}</p>
+                    </article>
                 </div>
-            </div>
+            </template>
         </div>
 
         <LoanModal v-if="modalOpen" :loan="editLoan" :accounts="accounts" @close="modalOpen = false" />
     </GrosLayout>
 </template>
+
+<style scoped>
+.top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 18px 40px;
+}
+.top b,
+.result b {
+    font-weight: 600;
+    color: var(--g-ink);
+}
+.result b.g-good {
+    color: var(--g-good);
+}
+.top .g-stats {
+    display: flex;
+    flex-wrap: wrap;
+}
+.what {
+    margin-top: 14px;
+}
+.amount {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin: 2px 0 8px;
+    font-family: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: -1px;
+}
+.amount input {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-bottom: 1.5px dashed var(--g-line-2);
+    background: none;
+    color: var(--g-ink);
+    font: inherit;
+    letter-spacing: inherit;
+    box-shadow: none;
+}
+.result {
+    margin-top: 14px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--g-ink-2);
+}
+.keys {
+    display: flex;
+    gap: 18px;
+    margin-top: 6px;
+}
+.keys span {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+.keys i {
+    width: 14px;
+    height: 3px;
+    border-radius: 2px;
+}
+.versus {
+    margin-top: 22px;
+    padding-top: 20px;
+    border-top: 1px solid var(--g-line);
+}
+h3 {
+    margin-bottom: 4px;
+    font-size: 14.5px;
+    font-weight: 600;
+}
+.two {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+}
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+    gap: 14px;
+    margin-top: 14px;
+}
+.loan {
+    position: relative;
+}
+.who {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.grow {
+    flex: 1;
+    min-width: 0;
+}
+.who h2 {
+    font-size: 15px;
+    font-weight: 600;
+}
+.who h2 button {
+    font-weight: inherit;
+    text-align: left;
+}
+.who h2 button::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+}
+.big {
+    margin-top: 16px;
+}
+.track {
+    height: 8px;
+    margin: 12px 0 7px;
+    border-radius: 4px;
+    background: var(--g-track);
+}
+.track i {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+    background: var(--g-accent);
+}
+.split {
+    display: flex;
+    justify-content: space-between;
+}
+dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+    column-gap: 40px;
+    margin-top: 14px;
+}
+dl div {
+    border-top: 1px solid var(--g-line);
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 0;
+    font-size: 13px;
+}
+dt {
+    color: var(--g-ink-3);
+}
+dd {
+    font-weight: 600;
+    text-align: right;
+}
+</style>

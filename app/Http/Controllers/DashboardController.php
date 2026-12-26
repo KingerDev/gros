@@ -69,6 +69,8 @@ class DashboardController extends Controller
                 'expense' => $prevSum['expense'],
                 'saved' => $prevSum['net'],
             ] : null,
+            // stĺpce príjmov a výdavkov po mesiacoch — kliknutím sa mesiac zvolí
+            'flow' => $analytics->monthlyTotals($user, $period),
             // voľba z prepínača (?nw=) sa pamätá v session ako obdobie
             'netWorthRange' => $nwRange = ChartRange::fromRequest($request, 'nw', 'gros_nw_range'),
             'netWorthSeries' => match (ChartRange::unit($nwRange)) {

@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import Modal from '@/components/gros/Modal.vue';
-import { useGros } from '@/composables/useGros';
 import { useForm } from '@inertiajs/vue3';
 import { nextTick, onMounted, ref } from 'vue';
 
 const props = defineProps<{ transactionId: number; reason?: string | null }>();
 const emit = defineEmits<{ close: [] }>();
-
-const { primary, primarySoft } = useGros();
 
 const form = useForm({ excluded_from_analytics: true, exclusion_reason: props.reason ?? '' });
 
@@ -29,11 +26,11 @@ function submit() {
             style="
                 margin-bottom: 18px;
                 padding: 12px 14px;
-                background: #fff6e8;
+                background: var(--g-warn-bg);
                 border-radius: 12px;
                 font-size: 12.5px;
                 font-weight: 600;
-                color: #a06a1e;
+                color: var(--g-warn);
                 line-height: 1.5;
             "
         >
@@ -50,7 +47,7 @@ function submit() {
             class="gros-input"
             @keyup.enter="submit"
         />
-        <div v-if="form.errors.exclusion_reason" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 6px">
+        <div v-if="form.errors.exclusion_reason" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-top: 6px">
             Napíš dôvod vylúčenia.
         </div>
 
@@ -59,34 +56,16 @@ function submit() {
                 v-for="p in presets"
                 :key="p"
                 type="button"
-                style="padding: 7px 11px; border-radius: 10px; background: #f1efe8; color: #61637a; font-size: 12.5px; font-weight: 700"
+                style="padding: 7px 11px; border-radius: 10px; background: var(--g-track); color: var(--g-ink-2); font-size: 12.5px; font-weight: 600"
                 @click="form.exclusion_reason = p"
             >
                 {{ p }}
             </button>
         </div>
 
-        <div style="display: flex; gap: 10px">
-            <button
-                type="button"
-                style="flex: 1; font-weight: 800; font-size: 14px; padding: 15px 10px; border-radius: 14px; background: #f1efe8; color: #61637a"
-                @click="emit('close')"
-            >
-                Zrušiť
-            </button>
-            <button
-                type="button"
-                style="flex: 1; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-                :style="{
-                    background: primary,
-                    boxShadow: `0 10px 22px ${primarySoft}`,
-                    opacity: form.processing || !form.exclusion_reason.trim() ? 0.6 : 1,
-                }"
-                :disabled="form.processing || !form.exclusion_reason.trim()"
-                @click="submit"
-            >
-                Vylúčiť
-            </button>
+        <div class="gros-actions">
+            <button type="button" class="gros-submit alt" @click="emit('close')">Zrušiť</button>
+            <button type="button" class="gros-submit" :disabled="form.processing || !form.exclusion_reason.trim()" @click="submit">Vylúčiť</button>
         </div>
     </Modal>
 </template>

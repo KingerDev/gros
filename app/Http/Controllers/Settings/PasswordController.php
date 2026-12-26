@@ -22,6 +22,7 @@ class PasswordController extends Controller
     {
         return Inertia::render('settings/Password', [
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
+            'hasPassword' => $request->user()->password !== null,
             'status' => $request->session()->get('status'),
         ]);
     }

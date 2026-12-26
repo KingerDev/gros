@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import AddButton from '@/components/gros/AddButton.vue';
 import EventModal from '@/components/gros/EventModal.vue';
-import ProgressBar from '@/components/gros/ProgressBar.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import { parseDay, today as todayIso } from '@/lib/days';
 import { Head, Link } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -24,23 +24,35 @@ interface EventRow {
 
 const props = defineProps<{ events: EventRow[] }>();
 
-const { eur, hexToRgba, formatRange } = useGros();
+const { eur, formatRange, inkOf, tintOf } = useGros();
 
 const showModal = ref(false);
+const active = ref<number | null>(null);
+const today = todayIso();
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'máj', 'jún', 'júl', 'aug', 'sep', 'okt', 'nov', 'dec'];
 
-const today = new Date().toISOString().slice(0, 10);
+/** Poloha dňa v roku, 0 až 100 %. */
+function place(iso: string, year: number): number {
+    const start = new Date(year, 0, 1).getTime();
+    return Math.max(0, Math.min(100, ((parseDay(iso).getTime() - start) / (new Date(year + 1, 0, 1).getTime() - start)) * 100));
+}
 
-/** Súčty po rokoch začiatku udalosti — koľko ročne ide na dovolenky a spol. */
-const byYear = computed(() => {
-    const m = new Map<string, { total: number; count: number }>();
+/** Roky začiatku udalosti: koľko ročne ide na dovolenky a spol. */
+const years = computed(() => {
+    const m = new Map<number, EventRow[]>();
     for (const e of props.events) {
-        const y = e.starts_on.slice(0, 4);
-        const row = m.get(y) ?? { total: 0, count: 0 };
-        row.total += e.total;
-        row.count += 1;
-        m.set(y, row);
+        const y = Number(e.starts_on.slice(0, 4));
+        m.set(y, [...(m.get(y) ?? []), e]);
     }
-    return [...m.entries()].map(([year, v]) => ({ year, ...v }));
+    return [...m.entries()]
+        .sort((a, b) => b[0] - a[0])
+        .map(([year, list]) => ({
+            year,
+            list,
+            total: list.reduce((s, e) => s + e.total, 0),
+            strip: list.map((e) => ({ ...e, left: place(e.starts_on, year), width: place(e.ends_on, year) - place(e.starts_on, year) + 100 / 365 })),
+            now: Number(today.slice(0, 4)) === year ? place(today, year) : null,
+        }));
 });
 
 function status(e: EventRow): string | null {
@@ -48,154 +60,173 @@ function status(e: EventRow): string | null {
     if (e.ends_on >= today) return 'Práve prebieha';
     return null;
 }
-
-function budgetPct(e: EventRow): number {
-    return e.budget ? (e.total / e.budget) * 100 : 0;
-}
+const dayWord = (n: number) => (n === 1 ? 'deň' : n < 5 ? 'dni' : 'dní');
 </script>
 
 <template>
     <Head title="Udalosti" />
-    <GrosLayout title="Udalosti" subtitle="Dovolenky a iné jednorazové akcie — každá vo vlastnej bubline">
+    <GrosLayout title="Udalosti" subtitle="Dovolenky, svadby a iné veci, ktoré nie sú bežný mesiac">
         <template #action>
             <AddButton label="Nová udalosť" @click="showModal = true" />
         </template>
 
-        <div class="gros-rise">
-            <div
-                style="
-                    background: #eef6ff;
-                    color: #2a6ebd;
-                    border-radius: 14px;
-                    padding: 13px 16px;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    line-height: 1.6;
-                    margin-bottom: 14px;
-                "
-            >
-                Výdavky priradené k udalosti si nechávajú svoju kategóriu (jedlo ostane jedlom), ale rátajú sa ako <b>jednorazové</b>: v súčtoch
-                „koľko som minul" sú, no do priemerov, rezervy, dôchodku, rozpočtov kategórií ani anomálií nevstupujú.
+        <div class="g-page gros-rise">
+            <div v-if="!events.length" class="g-card g-empty">
+                <strong>Čo ťa stála posledná dovolenka?</strong>
+                <p>Vytvor udalosť, zadaj dni a Groš ponúkne výdavky z toho obdobia. Letenky zaplatené vopred k nej pridáš tiež.</p>
+                <button type="button" class="g-btn primary" @click="showModal = true">Nová udalosť</button>
             </div>
 
-            <!-- Po rokoch -->
-            <div v-if="byYear.length" style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px">
-                <div
-                    v-for="y in byYear"
-                    :key="y.year"
-                    style="background: #fff; border-radius: 16px; padding: 14px 18px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05); min-width: 140px"
-                >
-                    <div style="font-size: 12px; font-weight: 600; color: #8a8c9a">{{ y.year }} · {{ y.count }}× udalosť</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 22px; letter-spacing: -0.6px; margin-top: 4px">
-                        {{ eur(y.total) }}
-                    </div>
+            <section v-for="y in years" :key="y.year" class="g-card year">
+                <div class="head">
+                    <h2 class="g-hero">{{ y.year }}</h2>
+                    <p class="g-figure">{{ eur(y.total) }}</p>
                 </div>
-            </div>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px">
-                <Link
-                    v-for="e in events"
-                    :key="e.id"
-                    :href="`/events/${e.id}`"
-                    style="
-                        display: block;
-                        background: #fff;
-                        border-radius: 20px;
-                        padding: 20px;
-                        box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05);
-                        color: #20212e;
-                        border-top: 4px solid transparent;
-                    "
-                    :style="{ borderTopColor: e.color }"
-                >
-                    <div style="display: flex; align-items: center; gap: 12px">
-                        <span
-                            style="
-                                width: 44px;
-                                height: 44px;
-                                border-radius: 13px;
-                                display: flex;
-                                align-items: center;
-                                justify-content: center;
-                                font-size: 21px;
-                                flex-shrink: 0;
-                            "
-                            :style="{ background: hexToRgba(e.color, 0.14), color: e.color }"
-                            >{{ e.icon || e.name[0] }}</span
-                        >
-                        <div style="flex: 1; min-width: 0">
-                            <div style="font-size: 15.5px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                                {{ e.name }}
-                            </div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 2px">
-                                {{ formatRange(e.starts_on, e.ends_on) }} · {{ e.days }} {{ e.days === 1 ? 'deň' : e.days < 5 ? 'dni' : 'dní' }}
-                            </div>
-                        </div>
-                        <span
-                            v-if="status(e)"
-                            style="font-size: 10.5px; font-weight: 800; padding: 3px 8px; border-radius: 7px; white-space: nowrap"
-                            :style="{ background: hexToRgba(e.color, 0.14), color: e.color }"
-                            >{{ status(e) }}</span
-                        >
-                    </div>
+                <div class="strip" aria-hidden="true">
+                    <span v-for="(m, i) in MONTHS" :key="m" class="month" :style="{ left: (i / 12) * 100 + '%' }">{{ m }}</span>
+                    <i v-if="y.now !== null" class="now" :style="{ left: y.now + '%' }"></i>
+                    <Link
+                        v-for="e in y.strip"
+                        :key="e.id"
+                        :href="`/events/${e.id}`"
+                        tabindex="-1"
+                        class="block"
+                        :class="{ dim: active !== null && active !== e.id }"
+                        :style="{ left: e.left + '%', width: e.width + '%', background: e.color }"
+                        :title="`${e.name}, ${formatRange(e.starts_on, e.ends_on)}`"
+                        @mouseenter="active = e.id"
+                        @mouseleave="active = null"
+                    ></Link>
+                </div>
 
-                    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: 16px">
-                        <div>
-                            <div class="font-display" style="font-weight: 800; font-size: 26px; letter-spacing: -0.8px">{{ eur(e.total) }}</div>
-                            <div style="font-size: 12px; color: #8a8c9a; font-weight: 600; margin-top: 2px">
-                                {{ eur(e.per_day) }} na deň · {{ e.count }}
-                                {{ e.count === 1 ? 'transakcia' : e.count < 5 ? 'transakcie' : 'transakcií' }}
-                            </div>
-                        </div>
-                    </div>
-
-                    <div v-if="e.budget" style="margin-top: 14px">
-                        <ProgressBar :pct="budgetPct(e)" :color="budgetPct(e) > 100 ? '#e8544e' : e.color" />
-                        <div
-                            style="font-size: 11.5px; font-weight: 700; margin-top: 6px"
-                            :style="{ color: budgetPct(e) > 100 ? '#e8544e' : '#8a8c9a' }"
-                        >
-                            {{ Math.round(budgetPct(e)) }} % z rozpočtu {{ eur(e.budget) }}
-                        </div>
-                    </div>
-
-                    <div
-                        v-if="!e.count"
-                        style="
-                            margin-top: 14px;
-                            font-size: 12px;
-                            font-weight: 700;
-                            color: #2a6ebd;
-                            background: #eef6ff;
-                            border-radius: 10px;
-                            padding: 8px 11px;
-                        "
+                <div class="list">
+                    <Link
+                        v-for="e in y.list"
+                        :key="e.id"
+                        :href="`/events/${e.id}`"
+                        class="g-row"
+                        :class="{ dim: active !== null && active !== e.id }"
+                        @mouseenter="active = e.id"
+                        @mouseleave="active = null"
                     >
-                        Zatiaľ bez transakcií — otvor a priraď ich →
-                    </div>
-                </Link>
-            </div>
+                        <span class="g-avatar" :style="{ background: tintOf(e.color), color: inkOf(e.color) }">{{ e.icon || e.name[0] }}</span>
+                        <span class="grow">
+                            <span class="name">{{ e.name }}</span>
+                            <span v-if="status(e)" class="g-pill">{{ status(e) }}</span>
+                            <span class="sub">{{ formatRange(e.starts_on, e.ends_on) }}, {{ e.days }} {{ dayWord(e.days) }}</span>
+                            <span v-if="e.budget" class="track"
+                                ><i
+                                    :style="{
+                                        width: Math.min(100, (e.total / e.budget) * 100) + '%',
+                                        background: e.total > e.budget ? 'var(--g-bad-fill)' : 'var(--g-accent)',
+                                    }"
+                                ></i
+                            ></span>
+                        </span>
+                        <span class="money">
+                            <span class="sum">{{ eur(e.total) }}</span>
+                            <span v-if="e.budget" class="sub" :class="{ 'g-bad': e.total > e.budget }">{{
+                                e.total > e.budget ? `o ${eur(e.total - e.budget)} nad rozpočet` : `z ${eur(e.budget)}`
+                            }}</span>
+                            <span v-else-if="e.count" class="sub">{{ eur(e.per_day) }} na deň</span>
+                            <span v-else class="sub">zatiaľ bez výdavkov</span>
+                        </span>
+                    </Link>
+                </div>
+            </section>
 
-            <div
-                v-if="!events.length"
-                style="
-                    background: #fff;
-                    border-radius: 20px;
-                    padding: 44px 20px;
-                    text-align: center;
-                    box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05);
-                    color: #9a9cab;
-                    font-weight: 600;
-                    font-size: 14px;
-                    line-height: 1.7;
-                "
-            >
-                <div style="font-size: 34px; margin-bottom: 8px">✈️</div>
-                Zatiaľ žiadne udalosti.<br />
-                Vytvor napríklad „Dovolenka Dublin 2026" a priraď k nej výdavky z cesty.
-            </div>
+            <p v-if="events.length" class="g-note foot">
+                Výdavky udalosti ostávajú vo svojich kategóriách aj v súčtoch. Do priemerov, rezervy, dôchodku a mesačných rozpočtov nevstupujú, lebo
+                sa nebudú opakovať.
+            </p>
         </div>
 
         <EventModal v-if="showModal" @close="showModal = false" />
     </GrosLayout>
 </template>
+
+<style scoped>
+.year + .year {
+    margin-top: 14px;
+}
+.head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+}
+.head .g-hero {
+    font-size: 30px;
+}
+.strip {
+    position: relative;
+    height: 48px;
+    margin: 16px 0 8px;
+    border-bottom: 1px solid var(--g-line-2);
+}
+.month {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    padding-left: 5px;
+    border-left: 1px solid var(--g-line);
+    font-size: 11px;
+    color: var(--g-ink-3);
+}
+.now {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1.5px;
+    background: var(--g-ink);
+    opacity: 0.5;
+}
+.block {
+    position: absolute;
+    bottom: 5px;
+    height: 18px;
+    min-width: 8px;
+    border-radius: 5px;
+    transition: opacity 0.15s;
+}
+.list {
+    margin: 0 -10px -8px;
+}
+.g-row {
+    transition: opacity 0.15s;
+}
+.dim {
+    opacity: 0.4;
+}
+.g-row .sub {
+    display: block;
+}
+.g-pill {
+    margin-left: 8px;
+}
+.track {
+    display: block;
+    max-width: 340px;
+    height: 6px;
+    margin-top: 7px;
+    border-radius: 3px;
+    background: var(--g-track);
+}
+.track i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+}
+.money {
+    text-align: right;
+}
+.foot {
+    margin: 14px 4px 0;
+}
+@container (max-width: 520px) {
+    .month:nth-child(even) {
+        font-size: 0;
+    }
+}
+</style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { useForm } from '@inertiajs/vue3';
@@ -18,7 +19,7 @@ interface EventEdit {
 const props = defineProps<{ event?: EventEdit | null }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { ref: gref, primary, primarySoft, hexToRgba } = useGros();
+const { ref: gref, hexToRgba } = useGros();
 
 const quickIcons = ['✈️', '🏖️', '⛰️', '🏙️', '🎿', '🚗', '⛺', '🚢', '💍', '🎉', '🏠', '📦', '🎓', '🎄', '🏥', '🎁'];
 
@@ -61,7 +62,7 @@ function destroy() {
         <div style="margin-bottom: 16px">
             <label class="gros-label">Názov</label>
             <input v-model="form.name" type="text" maxlength="191" placeholder="napr. Dovolenka Dublin 2026" class="gros-input" />
-            <div v-if="form.errors.name" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 6px">Napíš názov.</div>
+            <div v-if="form.errors.name" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-top: 6px">Napíš názov.</div>
         </div>
 
         <div style="display: flex; gap: 12px; margin-bottom: 6px; flex-wrap: wrap">
@@ -74,14 +75,14 @@ function destroy() {
                 <input v-model="form.ends_on" type="date" :min="form.starts_on" class="gros-input" />
             </div>
         </div>
-        <div style="font-size: 11.5px; color: #b0b2bd; font-weight: 600; margin-bottom: 16px">
+        <div style="font-size: 11.5px; color: var(--g-ink-4); font-weight: 500; margin-bottom: 16px">
             Podľa dátumov ti ponúkneme transakcie na priradenie. Letenku kúpenú vopred pridáš tiež — stačí rozšíriť rozsah pri výbere.
         </div>
 
         <label class="gros-label">Rozpočet (voliteľné)</label>
         <div class="gros-amount-wrap" style="margin-bottom: 16px">
             <input v-model="form.budget" type="text" inputmode="decimal" placeholder="0,00" class="gros-amount" />
-            <span class="font-display" style="font-weight: 800; font-size: 22px; color: #b8b6ac">€</span>
+            <span class="font-display" style="font-weight: 700; font-size: 22px; color: var(--g-ink-4)">€</span>
         </div>
 
         <label class="gros-label">Farba</label>
@@ -91,7 +92,7 @@ function destroy() {
                 :key="c"
                 type="button"
                 style="width: 34px; height: 34px; border-radius: 10px; cursor: pointer; border: 3px solid transparent"
-                :style="{ background: c, borderColor: form.color === c ? '#20212e' : 'transparent' }"
+                :style="{ background: c, borderColor: form.color === c ? 'var(--g-ink)' : 'transparent' }"
                 @click="form.color = c"
             ></button>
         </div>
@@ -120,7 +121,7 @@ function destroy() {
                 v-for="e in quickIcons"
                 :key="e"
                 type="button"
-                style="width: 34px; height: 34px; border-radius: 9px; background: #f5f4ef; font-size: 17px"
+                style="width: 34px; height: 34px; border-radius: 9px; background: var(--g-raise); font-size: 17px"
                 :style="{ outline: form.icon === e ? '2px solid ' + form.color : 'none' }"
                 @click="form.icon = e"
             >
@@ -133,46 +134,13 @@ function destroy() {
             <input v-model="form.note" type="text" maxlength="191" placeholder="napr. s Janou, 4 noci v Temple Bar" class="gros-input" />
         </div>
 
-        <div style="display: flex; gap: 10px">
-            <button
-                v-if="editing"
-                type="button"
-                style="
-                    flex-shrink: 0;
-                    background: #fdeaea;
-                    color: #e8544e;
-                    font-weight: 800;
-                    font-size: 15px;
-                    padding: 15px 18px;
-                    border-radius: 14px;
-                "
-                title="Zmazať udalosť (transakcie ostanú)"
-                @click="destroy"
-            >
-                <svg
-                    width="17"
-                    height="17"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                >
-                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-                </svg>
-            </button>
-            <button
-                type="button"
-                style="flex: 1; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-                :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}`, opacity: form.processing ? 0.7 : 1 }"
-                :disabled="form.processing"
-                @click="submit"
-            >
+        <div class="gros-actions">
+            <ConfirmDelete v-if="editing" big question="Zmazať udalosť?" @confirm="destroy" />
+            <button type="button" class="gros-submit" :disabled="form.processing" @click="submit">
                 {{ editing ? 'Uložiť zmeny' : 'Vytvoriť udalosť' }}
             </button>
         </div>
-        <div v-if="editing" style="font-size: 11.5px; color: #b0b2bd; font-weight: 600; margin-top: 10px; text-align: center">
+        <div v-if="editing" style="font-size: 11.5px; color: var(--g-ink-4); font-weight: 500; margin-top: 10px; text-align: center">
             Zmazaním udalosti sa transakcie nezmažú — vrátia sa medzi bežné výdavky.
         </div>
     </Modal>

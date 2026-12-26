@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import Card from '@/components/gros/Card.vue';
-import DeltaBadge from '@/components/gros/DeltaBadge.vue';
+import MonthlyBars from '@/components/gros/MonthlyBars.vue';
+import RankList from '@/components/gros/RankList.vue';
 import ResolutionList from '@/components/gros/ResolutionList.vue';
 import WrappedAnalysis from '@/components/gros/WrappedAnalysis.vue';
 import WrappedStories from '@/components/gros/WrappedStories.vue';
@@ -20,7 +20,7 @@ const props = defineProps<{
     nextResolutions: NextResolution[];
 }>();
 
-const { eur, eurS, num, formatDate, primary, primarySoft, grad } = useGros();
+const { eur, eurS, num, formatDate, primary, masked } = useGros();
 const { download, busy: imageBusy } = useWrappedImage();
 const page = usePage();
 
@@ -73,7 +73,11 @@ function selectYear(y: number) {
 function finalize() {
     if (!props.year) return;
     working.value = 'finalize';
-    router.post('/wrapped/' + props.year + '/finalize', {}, { preserveScroll: true, onFinish: () => ((working.value = null), (confirmFinalize.value = false)) });
+    router.post(
+        '/wrapped/' + props.year + '/finalize',
+        {},
+        { preserveScroll: true, onFinish: () => ((working.value = null), (confirmFinalize.value = false)) },
+    );
 }
 function reopen() {
     if (!props.year) return;
@@ -93,393 +97,595 @@ const storyComment = computed(() => {
     if (a) return a.headline + ' ' + (paragraphs(a.summary)[0] ?? '');
     return props.wrapped?.comment ?? null;
 });
-const maxCat = computed(() => Math.max(1, ...(d.value?.categories.top.map((c) => c.amount) ?? [1])));
-const maxMonth = computed(() => Math.max(1, ...(d.value?.months.list.map((m) => Math.max(m.expense, m.income)) ?? [1])));
+const pctS = (n: number) => (n >= 0 ? '+' : '−') + num(Math.abs(n), Math.abs(n) >= 10 ? 0 : 1) + ' %';
+
+/** Zmena oproti rovnakým dňom minulého roka, pri výdavkoch je rast zlý. */
+const changes = computed(() => {
+    const p = prev.value;
+    const t = d.value?.totals;
+    if (!p || !t) return null;
+    const row = (now: number, before: number, goodUp: boolean) => {
+        const pct = changePct(now, before);
+        // násobky nič nehovoria (napr. minulý rok začal na jeseň), vtedy radšej predošlá suma
+        if (pct === null || Math.abs(pct) > 100) return { text: `predtým ${eur(before)}`, tone: '' };
+        return { text: pctS(pct), tone: (goodUp ? pct >= 0 : pct <= 0) ? 'g-good' : 'g-bad' };
+    };
+    return { income: row(t.income, p.income, true), expense: row(t.expense, p.expense, false) };
+});
+const categories = computed(() =>
+    (d.value?.categories.top ?? []).map((c) => ({
+        label: c.name,
+        note:
+            c.changePct === null ? undefined : Math.abs(c.changePct) > 100 && c.previous !== null ? `predtým ${eur(c.previous)}` : pctS(c.changePct),
+        amount: c.amount,
+        color: c.color,
+    })),
+);
+const monthHover = ref<number | null>(null);
+const monthBars = computed(() =>
+    (d.value?.months.list ?? []).map((m) => ({
+        label: m.label,
+        name: m.name,
+        bars: [
+            { value: m.income, color: 'var(--g-good-fill)', title: `Príjmy ${eur(m.income)}` },
+            { value: m.expense, color: 'var(--g-silver)', title: `Výdavky ${eur(m.expense)}` },
+        ],
+    })),
+);
+const shownMonth = computed(() => (monthHover.value === null ? null : (d.value?.months.list[monthHover.value] ?? null)));
+const openMonth = (i: number) =>
+    router.get('/analytics', { period: 'month', ref: `${props.year}-${String(d.value!.months.list[i].month).padStart(2, '0')}` });
+const hasWealth = computed(() => !!d.value && !!(d.value.investments || d.value.netWorth || d.value.goals.length));
+/** Zvyky, majetok a bločky vyplnia riadok, nech ich je koľko chce. */
+const trio = computed(() => (hasWealth.value && d.value?.receipts ? 'third' : hasWealth.value || d.value?.receipts ? 'half' : ''));
 const maxHistory = computed(() => Math.max(1, ...props.history.map((h) => Math.max(h.income, h.expense))));
 </script>
 
 <template>
     <Head :title="year ? 'Wrapped ' + year : 'Wrapped'" />
-    <GrosLayout :title="year ? 'Wrapped ' + year : 'Wrapped'" subtitle="Tvoj rok v číslach — uložený, aby sa dal porovnať aj o rok">
+    <GrosLayout :title="year ? 'Wrapped ' + year : 'Wrapped'" subtitle="Rok v číslach, uložený na porovnanie">
         <template #action>
-            <button
-                v-if="d"
-                style="display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 14px; color: #fff; font-weight: 700; font-size: 14px"
-                :style="{ background: grad }"
-                @click="showStories = true"
-            >
-                <Play :size="16" /> Prehrať príbeh
+            <button v-if="d" type="button" class="g-btn primary play" @click="showStories = true">
+                <Play :size="16" /> <span>Prehrať príbeh</span>
             </button>
         </template>
 
-        <Card v-if="!d">
-            <div style="padding: 30px 10px; text-align: center; color: #6b6d7b">
-                Zatiaľ nie je z čoho skladať. Wrapped sa ukáže, keď budeš mať transakcie aspoň za jeden rok (aktuálny rok od decembra).
-            </div>
-        </Card>
-
-        <div v-else style="display: flex; flex-direction: column; gap: 18px">
-            <!-- roky + stav -->
-            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between">
-                <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                    <button
-                        v-for="y in years"
-                        :key="y"
-                        style="padding: 8px 14px; border-radius: 12px; font-weight: 700; font-size: 14px"
-                        :style="y === year ? { background: primary, color: '#fff' } : { background: '#fff', color: '#3a3c4a' }"
-                        @click="selectYear(y)"
-                    >
-                        {{ y }}
-                    </button>
-                </div>
-                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
-                    <span
-                        style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 999px"
-                        :style="wrapped!.final ? { background: '#e6f7ec', color: '#2ba35a' } : { background: '#fff4e0', color: '#b46b00' }"
-                    >
-                        <Lock v-if="wrapped!.final" :size="13" />
-                        {{ wrapped!.final ? 'Uzavreté ' + formatDate(wrapped!.finalizedAt!.slice(0, 10)) : d.partial ? 'Predbežné — rok ešte beží' : 'Neuzavreté — čísla sa ešte prepočítavajú' }}
-                    </span>
-                    <button class="wr-btn" :disabled="imageBusy" @click="download(d)"><Download :size="15" /> Obrázok</button>
-                    <template v-if="wrapped!.final">
-                        <button class="wr-btn" :disabled="working !== null" @click="reopen"><LockOpen :size="15" /> Znova otvoriť</button>
-                    </template>
-                    <template v-else-if="wrapped!.canFinalize">
-                        <button v-if="!confirmFinalize" class="wr-btn" @click="confirmFinalize = true"><Lock :size="15" /> Uzavrieť rok</button>
-                        <template v-else>
-                            <span style="font-size: 13px; color: #6b6d7b">Už nič nepridáš za {{ year }}?</span>
-                            <button class="wr-btn" :style="{ background: primary, color: '#fff' }" :disabled="working !== null" @click="finalize">
-                                {{ working === 'finalize' ? 'Uzatváram…' : 'Áno, uzavrieť' }}
-                            </button>
-                            <button class="wr-btn" @click="confirmFinalize = false">Nie</button>
-                        </template>
-                    </template>
-                </div>
-            </div>
-            <div v-if="!wrapped!.final && wrapped!.canFinalize" style="font-size: 13px; color: #6b6d7b; margin-top: -8px">
-                Keď rok uzavrieš, čísla sa zmrazia (neskoršie úpravy ich nezmenia) a Claude k nemu napíše podrobnú analýzu s cieľmi na ďalší rok.
+        <div class="g-page gros-rise">
+            <div v-if="!d" class="g-card g-empty">
+                <strong>Zatiaľ nie je z čoho skladať</strong>
+                <p>Wrapped sa ukáže, keď budú zapísané transakcie aspoň za jeden rok. Bežiaci rok sa otvára v decembri.</p>
+                <a href="/transactions" class="g-btn primary">Prejsť na transakcie</a>
             </div>
 
-            <!-- osobnosť + komentár -->
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px">
-                <div style="border-radius: 20px; padding: 24px; color: #fff; background: linear-gradient(160deg, #1b1446 0%, #5b2bd6 55%, #f0568c 100%)">
-                    <div style="font-size: 13px; font-weight: 700; opacity: 0.8">Osobnosť roka</div>
-                    <div style="display: flex; align-items: center; gap: 14px; margin-top: 10px">
-                        <span style="font-size: 52px; line-height: 1">{{ d.persona.emoji }}</span>
-                        <div>
-                            <div class="font-display" style="font-size: 28px; font-weight: 800; letter-spacing: -0.6px">{{ d.persona.title }}</div>
-                            <div style="font-size: 14px; opacity: 0.9">{{ d.persona.reason }}</div>
-                        </div>
-                    </div>
-                </div>
-                <Card title="Analýza od Clauda">
-                    <template #right>
-                        <button class="wr-btn" :disabled="working !== null || analyzing" @click="analyze">
-                            <RefreshCw v-if="analyzing || wrapped!.analysis" :size="14" :class="{ spin: analyzing || working === 'analysis' }" />
-                            <Sparkles v-else :size="14" />
-                            {{ analyzing ? 'Analyzujem…' : wrapped!.analysis ? 'Prepracovať' : 'Spraviť analýzu' }}
+            <template v-else>
+                <div class="bar">
+                    <div class="g-chips">
+                        <button v-for="y in years" :key="y" type="button" class="g-chip" :class="{ on: y === year }" @click="selectYear(y)">
+                            {{ y }}
                         </button>
-                    </template>
-                    <template v-if="analyzing">
-                        <p style="margin-top: 12px; font-size: 14px; color: #6b6d7b; line-height: 1.5">
-                            Claude prechádza celý rok — kategórie, mesiace, investície, minulé roky. Trvá to zvyčajne 1–3 minúty, stránka sa obnoví sama.
+                    </div>
+                    <div class="tools">
+                        <span class="g-note state">
+                            <Lock v-if="wrapped!.final" :size="13" />
+                            {{
+                                wrapped!.final
+                                    ? 'Uzavreté ' + formatDate(wrapped!.finalizedAt!.slice(0, 10))
+                                    : d.partial
+                                      ? 'Predbežné, rok ešte beží'
+                                      : 'Neuzavreté, čísla sa ešte môžu zmeniť'
+                            }}
+                        </span>
+                        <button type="button" class="g-btn" :disabled="imageBusy" @click="download(d)"><Download :size="15" /> Obrázok</button>
+                        <button v-if="wrapped!.final" type="button" class="g-btn" :disabled="working !== null" @click="reopen">
+                            <LockOpen :size="15" /> Znova otvoriť
+                        </button>
+                        <template v-else-if="wrapped!.canFinalize">
+                            <button v-if="!confirmFinalize" type="button" class="g-btn" @click="confirmFinalize = true">
+                                <Lock :size="15" /> Uzavrieť rok
+                            </button>
+                            <template v-else>
+                                <button type="button" class="g-btn primary" :disabled="working !== null" @click="finalize">
+                                    {{ working === 'finalize' ? 'Uzatváram…' : `Áno, za ${year} už nič nepribudne` }}
+                                </button>
+                                <button type="button" class="g-btn" @click="confirmFinalize = false">Nie</button>
+                            </template>
+                        </template>
+                    </div>
+                </div>
+                <p v-if="!wrapped!.final && wrapped!.canFinalize" class="g-note hint">
+                    Uzavretím sa čísla zmrazia, neskoršie úpravy ich nezmenia. Claude k roku napíše analýzu s cieľmi na ďalší.
+                </p>
+
+                <div class="g-grid">
+                    <section class="g-card c7 persona" :style="{ '--p': primary }">
+                        <span class="emoji">{{ d.persona.emoji }}</span>
+                        <div>
+                            <p>Osobnosť roka</p>
+                            <h2 class="font-display">{{ d.persona.title }}</h2>
+                            <p>{{ d.persona.reason }}</p>
+                        </div>
+                    </section>
+
+                    <section class="g-card c5 analysis">
+                        <div class="g-head">
+                            <h2>Analýza od Clauda</h2>
+                            <button type="button" class="ask" :disabled="working !== null || analyzing" @click="analyze">
+                                <RefreshCw v-if="analyzing || wrapped!.analysis" :size="14" :class="{ spin: analyzing || working === 'analysis' }" />
+                                <Sparkles v-else :size="14" />
+                                {{ analyzing ? 'Pracuje' : wrapped!.analysis ? 'Prepracovať' : 'Spraviť teraz' }}
+                            </button>
+                        </div>
+                        <p v-if="analyzing" class="say">
+                            Claude prechádza celý rok, kategórie, mesiace, investície aj minulé roky. Trvá to minútu až tri, stránka sa obnoví sama.
                         </p>
-                    </template>
-                    <template v-else-if="wrapped!.analysis">
-                        <div class="font-display" style="margin-top: 12px; font-size: 18px; font-weight: 800; line-height: 1.3">{{ wrapped!.analysis.headline }}</div>
-                        <p style="margin-top: 8px; font-size: 14px; line-height: 1.55; color: #3a3c4a">{{ paragraphs(wrapped!.analysis.summary)[0] }}</p>
-                        <a href="#analyza" style="display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 700" :style="{ color: primary }">Celá analýza a ciele ↓</a>
-                    </template>
-                    <p v-else-if="wrapped!.comment" style="margin-top: 12px; font-size: 15px; line-height: 1.55; color: #3a3c4a">{{ wrapped!.comment }}</p>
-                    <p v-else style="margin-top: 12px; font-size: 14px; color: #9a9cab">
-                        Podrobná analýza s odporúčaniami a cieľmi na ďalší rok sa spraví sama pri uzavretí roka. Môžeš si ju vypýtať aj teraz.
-                    </p>
-                    <p v-if="analysisError && !analyzing" style="margin-top: 8px; font-size: 13px; color: #e8544e">{{ analysisError }}</p>
-                </Card>
-            </div>
-
-            <!-- hlavné čísla -->
-            <div class="wr-stats">
-                <Card>
-                    <div class="wr-label">Príjmy</div>
-                    <div class="wr-value font-display">{{ eur(d.totals.income) }}</div>
-                    <DeltaBadge :pct="changePct(d.totals.income, prev?.income)" :label="prev ? 'vs ' + prev.label : undefined" />
-                </Card>
-                <Card>
-                    <div class="wr-label">Výdavky</div>
-                    <div class="wr-value font-display">{{ eur(d.totals.expense) }}</div>
-                    <DeltaBadge :pct="changePct(d.totals.expense, prev?.expense)" invert :label="prev ? 'vs ' + prev.label : undefined" />
-                </Card>
-                <Card>
-                    <div class="wr-label">Ušetrené</div>
-                    <div class="wr-value font-display">{{ eurS(d.totals.saved) }}</div>
-                    <DeltaBadge :pct="prev ? d.totals.saved - prev.saved : null" eur :label="prev ? 'vs ' + prev.label : undefined" />
-                </Card>
-                <Card>
-                    <div class="wr-label">Miera úspor</div>
-                    <div class="wr-value font-display">{{ num(d.totals.savingsRate) }} %</div>
-                    <div v-if="prev" style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 8px">
-                        {{ prev.label }}: {{ num(prev.savingsRate) }} %
-                    </div>
-                </Card>
-                <Card>
-                    <div class="wr-label">Denne v priemere</div>
-                    <div class="wr-value font-display">{{ eur(d.totals.perDay) }}</div>
-                    <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 8px">{{ num(d.totals.count) }} transakcií</div>
-                </Card>
-                <Card>
-                    <div class="wr-label">Dni bez míňania</div>
-                    <div class="wr-value font-display">{{ num(d.days.noSpend) }}</div>
-                    <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 8px">
-                        z {{ num(d.days.tracked) }} · séria {{ d.days.longestStreak }} dní
-                    </div>
-                </Card>
-            </div>
-
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px">
-                <!-- kategórie -->
-                <Card title="Kam išli peniaze">
-                    <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 14px">
-                        <div v-for="(c, i) in d.categories.top" :key="c.id">
-                            <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 5px">
-                                <span style="font-weight: 600">{{ i + 1 }}. {{ c.name }}</span>
-                                <span>
-                                    <b>{{ eur(c.amount) }}</b>
-                                    <span v-if="c.changePct !== null" style="font-size: 12px; font-weight: 700; margin-left: 6px" :style="{ color: c.changePct <= 0 ? '#2ba35a' : '#e8544e' }">
-                                        {{ c.changePct >= 0 ? '▲' : '▼' }} {{ num(Math.abs(c.changePct), 0) }} %
-                                    </span>
-                                </span>
-                            </div>
-                            <div style="height: 8px; border-radius: 8px; background: #f1f0ec; overflow: hidden">
-                                <div style="height: 100%; border-radius: 8px" :style="{ width: (c.amount / maxCat) * 100 + '%', background: c.color }" />
-                            </div>
-                        </div>
-                    </div>
-                    <div v-if="d.categories.rise || d.categories.drop" style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; font-size: 13px">
-                        <span v-if="d.categories.rise" class="wr-chip" style="background: #fdeaea; color: #c0392b">
-                            Najviac narástlo: <b>{{ d.categories.rise.name }}</b> +{{ eur(d.categories.rise.diff ?? 0) }}
-                        </span>
-                        <span v-if="d.categories.drop" class="wr-chip" style="background: #e6f7ec; color: #1e8449">
-                            Najviac kleslo: <b>{{ d.categories.drop.name }}</b> −{{ eur(d.categories.drop.diff ?? 0) }}
-                        </span>
-                    </div>
-                </Card>
-
-                <!-- mesiace -->
-                <Card title="Po mesiacoch">
-                    <div style="display: flex; align-items: flex-end; gap: 6px; height: 170px; margin-top: 16px">
-                        <div
-                            v-for="m in d.months.list"
-                            :key="m.month"
-                            style="flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px"
-                            :title="m.name + ': príjmy ' + eur(m.income) + ', výdavky ' + eur(m.expense)"
-                        >
-                            <div style="display: flex; align-items: flex-end; gap: 2px; width: 100%; height: 100%">
-                                <div style="flex: 1; border-radius: 4px 4px 0 0; background: #2ba35a; opacity: 0.35" :style="{ height: (m.income / maxMonth) * 100 + '%' }" />
-                                <div
-                                    style="flex: 1; border-radius: 4px 4px 0 0"
-                                    :style="{ height: (m.expense / maxMonth) * 100 + '%', background: d.months.max?.month === m.month ? '#e8544e' : primary }"
-                                />
-                            </div>
-                            <span style="font-size: 11px; color: #9a9cab; font-weight: 600">{{ m.label }}</span>
-                        </div>
-                    </div>
-                    <div style="font-size: 13px; color: #6b6d7b; margin-top: 12px; line-height: 1.5">
-                        <template v-if="d.months.max">Najdrahší: <b>{{ d.months.max.name }}</b> ({{ eur(d.months.max.expense) }}).</template>
-                        <template v-if="d.months.min"> Najlacnejší: <b>{{ d.months.min.name }}</b> ({{ eur(d.months.min.expense) }}).</template>
-                        Priemer {{ eur(d.months.average) }}.
-                    </div>
-                </Card>
-
-                <!-- zvyky -->
-                <Card title="Zvyky">
-                    <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 14px; font-size: 14px">
-                        <div v-if="d.weekday" class="wr-line">
-                            <span>Najdrahší deň v týždni</span><b style="text-transform: capitalize">{{ d.weekday.top.name }} ({{ eur(d.weekday.top.amount) }})</b>
-                        </div>
-                        <div v-if="d.biggestExpense" class="wr-line">
-                            <span>Najväčší výdavok</span>
-                            <b>{{ eur(d.biggestExpense.amount) }} · {{ d.biggestExpense.note || d.biggestExpense.category || 'bez popisu' }}</b>
-                        </div>
-                        <div v-if="d.days.streakFrom && d.days.streakTo" class="wr-line">
-                            <span>Najdlhšie bez míňania</span>
-                            <b>{{ d.days.longestStreak }} dní ({{ formatDate(d.days.streakFrom) }} – {{ formatDate(d.days.streakTo) }})</b>
-                        </div>
-                        <div v-if="d.subscriptions" class="wr-line">
-                            <span>Predplatné ({{ d.subscriptions.count }})</span><b>{{ eur(d.subscriptions.yearly) }} ročne</b>
-                        </div>
-                        <div v-if="d.totals.events > 0" class="wr-line"><span>Udalosti a výlety</span><b>{{ eur(d.totals.events) }}</b></div>
-                        <div v-for="e in d.events" :key="e.name" class="wr-line" style="padding-left: 14px; color: #6b6d7b">
-                            <span>· {{ e.name }}</span><span>{{ eur(e.amount) }}</span>
-                        </div>
-                    </div>
-                </Card>
-
-                <!-- majetok -->
-                <Card v-if="d.investments || d.netWorth || d.goals.length" title="Majetok">
-                    <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 14px; font-size: 14px">
-                        <template v-if="d.netWorth">
-                            <div class="wr-line">
-                                <span>Čisté imanie na konci</span><b>{{ eurS(d.netWorth.end) }}</b>
-                            </div>
-                            <div v-if="d.netWorth.change !== null" class="wr-line">
-                                <span>Zmena za rok</span>
-                                <b :style="{ color: d.netWorth.change >= 0 ? '#2ba35a' : '#e8544e' }">{{ d.netWorth.change >= 0 ? '+' : '−' }}{{ eur(d.netWorth.change) }}</b>
-                            </div>
-                            <div v-if="d.netWorth.newDebt > 0" class="wr-line"><span>Nový úver</span><b>{{ eur(d.netWorth.newDebt) }}</b></div>
-                            <div v-if="d.netWorth.debtRepaid > 0" class="wr-line"><span>Splatený dlh</span><b>{{ eur(d.netWorth.debtRepaid) }}</b></div>
+                        <template v-else-if="wrapped!.analysis">
+                            <p class="headline font-display">{{ masked(wrapped!.analysis.headline) }}</p>
+                            <p class="say">{{ masked(paragraphs(wrapped!.analysis.summary)[0] ?? '') }}</p>
+                            <a href="#analyza" class="g-note g-textlink">Celá analýza a ciele</a>
                         </template>
-                        <template v-if="d.investments">
-                            <div class="wr-line">
-                                <span>Investované</span>
-                                <b>{{ eur(d.investments.bought) }}<template v-if="d.investments.investedPct !== null"> ({{ num(d.investments.investedPct, 1) }} % príjmu)</template></b>
+                        <p v-else-if="wrapped!.comment" class="say">{{ masked(wrapped!.comment) }}</p>
+                        <p v-else class="say">Zhrnutie roka s odporúčaniami a cieľmi na ďalší. Pri uzavretí roka sa spraví samo.</p>
+                        <p v-if="analysisError && !analyzing" class="g-note g-bad">{{ analysisError }}</p>
+                    </section>
+
+                    <section class="g-card">
+                        <div class="figures">
+                            <div>
+                                <p class="g-lead">Za rok zostalo</p>
+                                <p class="g-hero">{{ eurS(d.totals.saved) }}</p>
+                                <p class="g-note">
+                                    {{ num(d.totals.savingsRate) }} % z príjmu<template v-if="prev"
+                                        >, rok predtým {{ num(prev.savingsRate) }} %</template
+                                    >
+                                </p>
                             </div>
-                            <div v-if="d.investments.sold > 0" class="wr-line"><span>Predané</span><b>{{ eur(d.investments.sold) }}</b></div>
-                            <div v-if="d.investments.gain !== null" class="wr-line">
-                                <span>Zhodnotenie trhom</span>
-                                <b :style="{ color: d.investments.gain >= 0 ? '#2ba35a' : '#e8544e' }">
-                                    {{ d.investments.gain >= 0 ? '+' : '−' }}{{ eur(d.investments.gain) }}
-                                    <template v-if="d.investments.gainPct !== null"> ({{ num(d.investments.gainPct, 1) }} %)</template>
-                                </b>
+                            <div class="g-stats">
+                                <div>
+                                    <p>Príjmy</p>
+                                    <p class="g-figure">{{ eur(d.totals.income) }}</p>
+                                    <p v-if="changes" class="g-note" :class="changes.income.tone">
+                                        {{ changes.income.text }}
+                                    </p>
+                                </div>
+                                <div>
+                                    <p>Výdavky</p>
+                                    <p class="g-figure">{{ eur(d.totals.expense) }}</p>
+                                    <p v-if="changes" class="g-note" :class="changes.expense.tone">
+                                        {{ changes.expense.text }}
+                                    </p>
+                                </div>
+                                <div>
+                                    <p>Denne v priemere</p>
+                                    <p class="g-figure">{{ eur(d.totals.perDay) }}</p>
+                                    <p class="g-note">{{ num(d.totals.count) }} transakcií</p>
+                                </div>
+                                <div>
+                                    <p>Dni bez míňania</p>
+                                    <p class="g-figure">{{ num(d.days.noSpend) }}</p>
+                                    <p class="g-note">z {{ num(d.days.tracked) }}, najviac {{ d.days.longestStreak }} za sebou</p>
+                                </div>
                             </div>
-                            <div v-if="d.investments.best" class="wr-line">
-                                <span>Najlepšia pozícia</span><b>{{ d.investments.best.ticker }} {{ eurS(d.investments.best.gain) }}</b>
-                            </div>
-                        </template>
-                        <div v-if="d.goals.length" class="wr-line"><span>Splnené ciele</span><b>{{ d.goals.join(', ') }}</b></div>
-                    </div>
-                </Card>
-
-                <!-- bločky -->
-                <Card v-if="d.receipts" title="Z bločkov">
-                    <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 14px; font-size: 14px">
-                        <div class="wr-line"><span>Dokladov</span><b>{{ num(d.receipts.receipts) }} · {{ eur(d.receipts.spent) }}</b></div>
-                        <div v-if="d.receipts.frequentItem" class="wr-line">
-                            <span>Najčastejšie</span><b>{{ d.receipts.frequentItem.name }} ({{ d.receipts.frequentItem.purchases }}×)</b>
                         </div>
-                        <div v-if="d.receipts.topItem" class="wr-line">
-                            <span>Najviac peňazí</span><b>{{ d.receipts.topItem.name }} ({{ eur(d.receipts.topItem.spent) }})</b>
+                        <p v-if="prev" class="g-note" style="margin-top: 14px">Porovnáva sa s obdobím {{ prev.label }}.</p>
+                    </section>
+
+                    <section class="g-card c7">
+                        <div class="g-head">
+                            <h2>{{ shownMonth ? shownMonth.name : 'Po mesiacoch' }}</h2>
+                            <span v-if="shownMonth">príjmy {{ eur(shownMonth.income) }}, výdavky {{ eur(shownMonth.expense) }}</span>
+                            <span v-else>v priemere {{ eur(d.months.average) }} výdavkov</span>
                         </div>
-                        <div v-if="d.receipts.topMerchant" class="wr-line">
-                            <span>Obchod roka</span><b>{{ d.receipts.topMerchant.merchant }} ({{ eur(d.receipts.topMerchant.spent) }})</b>
-                        </div>
-                        <div v-if="d.receipts.discounts > 0" class="wr-line"><span>Ušetrené na zľavách</span><b>{{ eur(d.receipts.discounts) }}</b></div>
-                    </div>
-                </Card>
-            </div>
-
-            <!-- ciele na tento rok (keď ešte nie je analýza, ktorá ich ukáže) -->
-            <Card v-if="d.resolutions?.length && !wrapped!.analysis" :title="'Ciele na rok ' + year">
-                <div style="margin-top: 14px"><ResolutionList :items="d.resolutions" /></div>
-            </Card>
-
-            <div v-if="wrapped!.analysis" id="analyza" style="scroll-margin-top: 20px">
-                <WrappedAnalysis :year="year!" :data="d" :history="history" :analysis="wrapped!.analysis" :next-resolutions="nextResolutions" />
-            </div>
-
-            <!-- porovnanie rokov -->
-            <Card v-if="history.length > 1" title="Rok po roku">
-                <div style="overflow-x: auto; margin-top: 14px">
-                    <table style="width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px">
-                        <thead>
-                            <tr style="color: #9a9cab; font-size: 12px; text-align: right">
-                                <th style="text-align: left; padding: 6px 8px">Rok</th>
-                                <th style="padding: 6px 8px">Príjmy</th>
-                                <th style="padding: 6px 8px">Výdavky</th>
-                                <th style="padding: 6px 8px">Ušetrené</th>
-                                <th style="padding: 6px 8px">Miera</th>
-                                <th style="padding: 6px 8px">Investované</th>
-                                <th style="text-align: left; padding: 6px 8px">Osobnosť</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr
-                                v-for="h in [...history].reverse()"
-                                :key="h.year"
-                                style="border-top: 1px solid #f1f0ec; text-align: right; cursor: pointer"
-                                :style="h.year === year ? { background: primarySoft } : {}"
-                                @click="selectYear(h.year)"
+                        <MonthlyBars
+                            v-model:hover="monthHover"
+                            style="margin-top: 20px"
+                            :items="monthBars"
+                            :height="210"
+                            :bar-max="16"
+                            :tooltip="false"
+                            pickable
+                            @pick="openMonth"
+                        />
+                        <p v-if="d.months.max || d.months.min" class="say">
+                            <template v-if="d.months.max"
+                                >Najdrahší bol {{ d.months.max.name.toLowerCase() }}, {{ eur(d.months.max.expense) }}.
+                            </template>
+                            <template v-if="d.months.min"
+                                >Najlacnejší {{ d.months.min.name.toLowerCase() }}, {{ eur(d.months.min.expense) }}.</template
                             >
-                                <td style="text-align: left; padding: 10px 8px; font-weight: 700">
-                                    {{ h.year }} <Lock v-if="h.final" :size="12" style="display: inline; color: #2ba35a" />
-                                </td>
-                                <td style="padding: 10px 8px">{{ eur(h.income) }}</td>
-                                <td style="padding: 10px 8px">{{ eur(h.expense) }}</td>
-                                <td style="padding: 10px 8px">{{ eurS(h.saved) }}</td>
-                                <td style="padding: 10px 8px">{{ num(h.savingsRate) }} %</td>
-                                <td style="padding: 10px 8px">{{ eur(h.invested) }}</td>
-                                <td style="text-align: left; padding: 10px 8px; color: #6b6d7b">{{ h.persona ?? '—' }}</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-                <div style="display: flex; align-items: flex-end; gap: 14px; height: 140px; margin-top: 18px">
-                    <div v-for="h in history" :key="h.year" style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%">
-                        <div style="display: flex; align-items: flex-end; gap: 4px; width: 100%; max-width: 90px; flex: 1">
-                            <div style="flex: 1; border-radius: 6px 6px 0 0; background: #2ba35a" :style="{ height: (h.income / maxHistory) * 100 + '%' }" :title="'Príjmy ' + eur(h.income)" />
-                            <div style="flex: 1; border-radius: 6px 6px 0 0" :style="{ height: (h.expense / maxHistory) * 100 + '%', background: primary }" :title="'Výdavky ' + eur(h.expense)" />
-                        </div>
-                        <span style="font-size: 12px; font-weight: 700; color: #6b6d7b">{{ h.year }}</span>
-                    </div>
-                </div>
-                <div style="font-size: 12px; color: #9a9cab; margin-top: 10px">
-                    Zelená = príjmy, farebná = výdavky. Uzavreté roky (🔒) ukazujú zmrazené čísla, ostatné sa počítajú naživo.
-                </div>
-            </Card>
+                        </p>
+                    </section>
 
-            <div style="font-size: 12px; color: #9a9cab">
-                Obdobie {{ formatDate(d.from) }} – {{ formatDate(d.to) }}. Počíta sa rovnako ako v Analýzach: bez prevodov a vkladov do portfólia, výdavky po odrátaní
-                vrátení. Rozbehnutý rok sa porovnáva s rovnakými dňami minulého roka.
-            </div>
+                    <section class="g-card c5">
+                        <h2 class="g-h2">Kam išli peniaze</h2>
+                        <RankList :rows="categories" />
+                        <p v-if="d.categories.rise || d.categories.drop" class="say">
+                            <template v-if="d.categories.rise"
+                                >Najviac narástlo: {{ d.categories.rise.name }}, o {{ eur(d.categories.rise.diff ?? 0) }}.
+                            </template>
+                            <template v-if="d.categories.drop"
+                                >Najviac kleslo: {{ d.categories.drop.name }}, o {{ eur(Math.abs(d.categories.drop.diff ?? 0)) }}.</template
+                            >
+                        </p>
+                    </section>
+
+                    <section class="g-card" :class="trio">
+                        <h2 class="g-h2">Zvyky</h2>
+                        <dl>
+                            <div v-if="d.weekday">
+                                <dt>Najdrahší deň v týždni</dt>
+                                <dd>
+                                    {{ d.weekday.top.name }} <small>{{ eur(d.weekday.top.amount) }}</small>
+                                </dd>
+                            </div>
+                            <div v-if="d.biggestExpense">
+                                <dt>Najväčší výdavok</dt>
+                                <dd>
+                                    {{ d.biggestExpense.note || d.biggestExpense.category || 'bez popisu' }}
+                                    <small>{{ eur(d.biggestExpense.amount) }}</small>
+                                </dd>
+                            </div>
+                            <div v-if="d.days.streakFrom && d.days.streakTo">
+                                <dt>Najdlhšie bez míňania</dt>
+                                <dd>
+                                    {{ d.days.longestStreak }} dní
+                                    <small>{{ formatDate(d.days.streakFrom) }} až {{ formatDate(d.days.streakTo) }}</small>
+                                </dd>
+                            </div>
+                            <div v-if="d.subscriptions">
+                                <dt>Predplatné</dt>
+                                <dd>
+                                    {{ eur(d.subscriptions.yearly) }} <small>{{ d.subscriptions.count }} služieb</small>
+                                </dd>
+                            </div>
+                            <div v-for="e in d.events" :key="e.name">
+                                <dt>{{ e.name }}</dt>
+                                <dd>{{ eur(e.amount) }}</dd>
+                            </div>
+                        </dl>
+                    </section>
+
+                    <section v-if="hasWealth" class="g-card" :class="trio">
+                        <h2 class="g-h2">Majetok</h2>
+                        <dl>
+                            <template v-if="d.netWorth">
+                                <div>
+                                    <dt>Čisté imanie na konci</dt>
+                                    <dd>
+                                        {{ eurS(d.netWorth.end) }}
+                                        <small v-if="d.netWorth.change !== null" :class="d.netWorth.change >= 0 ? 'g-good' : 'g-bad'"
+                                            >{{ d.netWorth.change >= 0 ? '+' : '−' }}{{ eur(Math.abs(d.netWorth.change)) }}</small
+                                        >
+                                    </dd>
+                                </div>
+                                <div v-if="d.netWorth.newDebt > 0">
+                                    <dt>Nový úver</dt>
+                                    <dd>{{ eur(d.netWorth.newDebt) }}</dd>
+                                </div>
+                                <div v-if="d.netWorth.debtRepaid > 0">
+                                    <dt>Splatený dlh</dt>
+                                    <dd>{{ eur(d.netWorth.debtRepaid) }}</dd>
+                                </div>
+                            </template>
+                            <template v-if="d.investments">
+                                <div>
+                                    <dt>Investované</dt>
+                                    <dd>
+                                        {{ eur(d.investments.bought) }}
+                                        <small v-if="d.investments.investedPct !== null">{{ num(d.investments.investedPct, 1) }} % príjmu</small>
+                                    </dd>
+                                </div>
+                                <div v-if="d.investments.sold > 0">
+                                    <dt>Predané</dt>
+                                    <dd>{{ eur(d.investments.sold) }}</dd>
+                                </div>
+                                <div v-if="d.investments.gain !== null">
+                                    <dt>Zhodnotenie trhom</dt>
+                                    <dd :class="d.investments.gain >= 0 ? 'g-good' : 'g-bad'">
+                                        {{ d.investments.gain >= 0 ? '+' : '−' }}{{ eur(Math.abs(d.investments.gain)) }}
+                                        <small v-if="d.investments.gainPct !== null">{{ pctS(d.investments.gainPct) }}</small>
+                                    </dd>
+                                </div>
+                                <div v-if="d.investments.best">
+                                    <dt>Najlepšia pozícia</dt>
+                                    <dd>
+                                        {{ d.investments.best.ticker }} <small>{{ eurS(d.investments.best.gain) }}</small>
+                                    </dd>
+                                </div>
+                            </template>
+                            <div v-if="d.goals.length">
+                                <dt>Splnené ciele</dt>
+                                <dd>{{ d.goals.join(', ') }}</dd>
+                            </div>
+                        </dl>
+                    </section>
+
+                    <section v-if="d.receipts" class="g-card" :class="trio">
+                        <h2 class="g-h2">Z bločkov</h2>
+                        <dl>
+                            <div>
+                                <dt>Dokladov</dt>
+                                <dd>
+                                    {{ num(d.receipts.receipts) }} <small>{{ eur(d.receipts.spent) }}</small>
+                                </dd>
+                            </div>
+                            <div v-if="d.receipts.frequentItem">
+                                <dt>Najčastejšie</dt>
+                                <dd>
+                                    {{ d.receipts.frequentItem.name }} <small>{{ d.receipts.frequentItem.purchases }}×</small>
+                                </dd>
+                            </div>
+                            <div v-if="d.receipts.topItem">
+                                <dt>Najviac peňazí</dt>
+                                <dd>
+                                    {{ d.receipts.topItem.name }} <small>{{ eur(d.receipts.topItem.spent) }}</small>
+                                </dd>
+                            </div>
+                            <div v-if="d.receipts.topMerchant">
+                                <dt>Obchod roka</dt>
+                                <dd>
+                                    {{ d.receipts.topMerchant.merchant }} <small>{{ eur(d.receipts.topMerchant.spent) }}</small>
+                                </dd>
+                            </div>
+                            <div v-if="d.receipts.discounts > 0">
+                                <dt>Ušetrené na zľavách</dt>
+                                <dd>{{ eur(d.receipts.discounts) }}</dd>
+                            </div>
+                        </dl>
+                    </section>
+
+                    <!-- s analýzou ciele ukáže ona -->
+                    <section v-if="d.resolutions?.length && !wrapped!.analysis" class="g-card">
+                        <h2 class="g-h2">Ciele na rok {{ year }}</h2>
+                        <div style="margin-top: 14px"><ResolutionList :items="d.resolutions" /></div>
+                    </section>
+                </div>
+
+                <div v-if="wrapped!.analysis" id="analyza">
+                    <WrappedAnalysis :year="year!" :data="d" :history="history" :analysis="wrapped!.analysis" :next-resolutions="nextResolutions" />
+                </div>
+
+                <section v-if="history.length > 1" class="g-card years">
+                    <h2 class="g-h2">Rok po roku</h2>
+                    <div class="scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Rok</th>
+                                    <th class="wide">Príjmy a výdavky</th>
+                                    <th>Príjmy</th>
+                                    <th>Výdavky</th>
+                                    <th>Zostalo</th>
+                                    <th>Z príjmu</th>
+                                    <th>Investované</th>
+                                    <th class="text">Osobnosť</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="h in [...history].reverse()" :key="h.year" :class="{ now: h.year === year }">
+                                    <th>
+                                        <button type="button" class="font-display" @click="selectYear(h.year)">
+                                            {{ h.year }} <Lock v-if="h.final" :size="12" aria-label="uzavretý" />
+                                        </button>
+                                    </th>
+                                    <td class="wide">
+                                        <span class="pair">
+                                            <i :style="{ width: (h.income / maxHistory) * 100 + '%', background: 'var(--g-good-fill)' }"></i>
+                                            <i :style="{ width: (h.expense / maxHistory) * 100 + '%', background: 'var(--g-silver)' }"></i>
+                                        </span>
+                                    </td>
+                                    <td>{{ eur(h.income) }}</td>
+                                    <td>{{ eur(h.expense) }}</td>
+                                    <td :class="{ 'g-bad': h.saved < 0 }">{{ eurS(h.saved) }}</td>
+                                    <td>{{ num(h.savingsRate) }} %</td>
+                                    <td>{{ eur(h.invested) }}</td>
+                                    <td class="text">{{ h.persona ?? '—' }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <p class="g-note hint">
+                    Obdobie {{ formatDate(d.from) }} až {{ formatDate(d.to) }}. Počíta sa ako v Analýzach: bez prevodov a vkladov do portfólia,
+                    výdavky po odrátaní vrátení. Rozbehnutý rok sa porovnáva s rovnakými dňami minulého.
+                </p>
+            </template>
         </div>
 
-        <WrappedStories v-if="showStories && d" :data="d" :comment="storyComment" @close="closeStories" />
+        <WrappedStories v-if="showStories && d" :data="d" :comment="storyComment && masked(storyComment)" @close="closeStories" />
     </GrosLayout>
 </template>
 
 <style scoped>
-.wr-btn {
+.bar,
+.tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+.bar {
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+.state {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-right: 4px;
+}
+.hint {
+    max-width: 90ch;
+    margin-bottom: 14px;
+}
+.persona {
+    display: flex;
+    min-height: 190px;
+    align-items: center;
+    gap: 22px;
+    background: radial-gradient(120% 160% at 100% 100%, #f0557d 0%, transparent 46%), linear-gradient(150deg, #17122f, var(--p));
+    color: #fff;
+}
+.persona .emoji {
+    font-size: clamp(52px, 9cqi, 84px);
+    line-height: 1;
+}
+.persona h2 {
+    margin: 3px 0 7px;
+    font-size: clamp(26px, 4.4cqi, 42px);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -1px;
+    text-wrap: balance;
+}
+.persona p {
+    opacity: 0.86;
+}
+.analysis {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+}
+.analysis .g-head {
+    width: 100%;
+}
+.ask {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 8px 12px;
-    border-radius: 12px;
-    background: #fff;
-    color: #3a3c4a;
-    font-weight: 700;
+    padding: 7px 12px;
+    border-radius: 11px;
+    background: var(--g-raise);
     font-size: 13px;
-    box-shadow: 0 2px 8px rgba(60, 55, 40, 0.06);
+    font-weight: 600;
+    color: var(--g-ink);
 }
-.wr-btn:disabled {
+.ask:disabled {
     opacity: 0.6;
 }
-.wr-stats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 14px;
+.headline {
+    margin-top: 12px;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.3;
 }
-.wr-label {
-    font-size: 13px;
-    color: #9a9cab;
-    font-weight: 600;
+.say {
+    margin-top: 10px;
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--g-ink-2);
 }
-.wr-value {
-    font-size: 24px;
-    font-weight: 800;
-    letter-spacing: -0.5px;
-    margin-top: 4px;
+.analysis > a {
+    margin-top: 10px;
 }
-.wr-line {
+.figures {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 18px 44px;
+}
+.figures .g-stats {
+    flex: 1 1 260px;
+    grid-template-columns: repeat(4, 1fr);
+    min-width: 0;
+    gap: 16px 24px;
+    max-width: 720px;
+}
+dl {
+    margin-top: 8px;
+}
+dl div {
     display: flex;
     justify-content: space-between;
-    gap: 12px;
+    gap: 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--g-line);
 }
-.wr-line > :last-child {
+dl div:last-child {
+    border: 0;
+}
+dt {
+    color: var(--g-ink-2);
+}
+dd {
+    font-weight: 600;
     text-align: right;
+    font-variant-numeric: tabular-nums;
 }
-.wr-chip {
-    padding: 6px 10px;
-    border-radius: 10px;
+dd small {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--g-ink-3);
+}
+dd small.g-good {
+    color: var(--g-good);
+}
+dd small.g-bad {
+    color: var(--g-bad);
+}
+#analyza,
+.years {
+    margin-top: 14px;
+}
+.years + .hint {
+    margin-top: 14px;
+}
+.scroll {
+    margin-top: 10px;
+    overflow-x: auto;
+}
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+th,
+td {
+    padding: 12px 0 12px 18px;
+    border-bottom: 1px solid var(--g-line);
+    text-align: right;
+    white-space: nowrap;
+}
+tbody tr:last-child > * {
+    border: 0;
+}
+thead th {
+    padding-block: 6px;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--g-ink-3);
+}
+th:first-child {
+    padding-left: 0;
+    text-align: left;
+}
+tbody th button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 16px;
+    font-weight: 700;
+}
+.now th button {
+    color: var(--g-accent);
+}
+.wide {
+    width: 26%;
+    min-width: 110px;
+}
+.wide,
+.text {
+    text-align: left;
+}
+.pair {
+    display: grid;
+    gap: 3px;
+}
+.pair i {
+    height: 7px;
+    border-radius: 3px;
 }
 .spin {
     animation: spin 1s linear infinite;
@@ -487,6 +693,26 @@ const maxHistory = computed(() => Math.max(1, ...props.history.map((h) => Math.m
 @keyframes spin {
     to {
         transform: rotate(360deg);
+    }
+}
+@container (max-width: 960px) {
+    .figures .g-stats {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+@media (max-width: 859.9px) {
+    .play {
+        width: 38px;
+        height: 38px;
+        padding: 0;
+    }
+    .play span {
+        display: none;
+    }
+}
+@media (max-width: 560px) {
+    .state {
+        width: 100%;
     }
 }
 </style>

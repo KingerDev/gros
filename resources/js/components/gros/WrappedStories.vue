@@ -202,7 +202,8 @@ const noSpendPct = computed(() => (d.value.days.tracked ? (d.value.days.noSpend 
                             <div class="bars">
                                 <div v-for="(c, i) in d.categories.top" :key="c.id" class="rise bar-row" :style="{ '--d': 3 + i * 0.6 }">
                                     <div class="bar-label">
-                                        <span>{{ i + 1 }}. {{ c.name }}</span><b>{{ eur(c.amount) }}</b>
+                                        <span>{{ i + 1 }}. {{ c.name }}</span
+                                        ><b>{{ eur(c.amount) }}</b>
                                     </div>
                                     <div class="bar-track">
                                         <div class="bar-fill" :style="{ width: (c.amount / maxCat) * 100 + '%', background: c.color }" />
@@ -312,8 +313,9 @@ const noSpendPct = computed(() => (d.value.days.tracked ? (d.value.days.noSpend 
                             <div class="rise kicker" style="--d: 0">Predplatné ťa ročne stoja</div>
                             <div class="rise big font-display" style="--d: 1">{{ eur(up(d.subscriptions.yearly)) }}</div>
                             <div class="rise lead" style="--d: 2">
-                                {{ d.subscriptions.count }} {{ d.subscriptions.count === 1 ? 'predplatné' : d.subscriptions.count < 5 ? 'predplatné' : 'predplatných' }}
-                                · {{ eur(d.subscriptions.yearly / 12) }} mesačne
+                                {{ d.subscriptions.count }}
+                                {{ d.subscriptions.count === 1 ? 'predplatné' : d.subscriptions.count < 5 ? 'predplatné' : 'predplatných' }} ·
+                                {{ eur(d.subscriptions.yearly / 12) }} mesačne
                             </div>
                             <div class="bars">
                                 <div v-for="(s, i) in d.subscriptions.top" :key="s.name" class="rise list-row" :style="{ '--d': 3 + i * 0.6 }">
@@ -338,7 +340,9 @@ const noSpendPct = computed(() => (d.value.days.tracked ? (d.value.days.noSpend 
                                 <div class="mid font-display">{{ d.receipts.topMerchant.merchant }}</div>
                                 <div class="lead">{{ eur(d.receipts.topMerchant.spent) }} · {{ d.receipts.topMerchant.receipts }} nákupov</div>
                             </div>
-                            <div v-if="d.receipts.discounts > 0" class="rise pill" style="--d: 4">Na zľavách si ušetril {{ eur(d.receipts.discounts) }}</div>
+                            <div v-if="d.receipts.discounts > 0" class="rise pill" style="--d: 4">
+                                Na zľavách si ušetril {{ eur(d.receipts.discounts) }}
+                            </div>
                         </template>
 
                         <!-- INVESTÍCIE -->
@@ -352,7 +356,9 @@ const noSpendPct = computed(() => (d.value.days.tracked ? (d.value.days.noSpend 
                                 <div class="muted">Trh ti k tomu {{ d.investments.gain >= 0 ? 'pridal' : 'zobral' }}</div>
                                 <div class="mid font-display">
                                     {{ d.investments.gain >= 0 ? '+' : '−' }}{{ eur(d.investments.gain) }}
-                                    <span v-if="d.investments.gainPct !== null" style="font-size: 0.6em">({{ num(d.investments.gainPct, 1) }} %)</span>
+                                    <span v-if="d.investments.gainPct !== null" style="font-size: 0.6em"
+                                        >({{ num(d.investments.gainPct, 1) }} %)</span
+                                    >
                                 </div>
                                 <div v-if="d.investments.endValue !== null" class="lead">Portfólio má teraz {{ eur(d.investments.endValue) }}</div>
                             </div>
@@ -402,7 +408,8 @@ const noSpendPct = computed(() => (d.value.days.tracked ? (d.value.days.noSpend 
                             </div>
                             <div class="bars">
                                 <div v-for="(r, i) in d.resolutions" :key="r.id" class="rise list-row" :style="{ '--d': 2 + i * 0.6 }">
-                                    {{ r.status === 'done' ? '✅' : r.status === 'on_track' ? '🟢' : r.status === 'behind' ? '🟠' : '❌' }} {{ r.label }}
+                                    {{ r.status === 'done' ? '✅' : r.status === 'on_track' ? '🟢' : r.status === 'behind' ? '🟠' : '❌' }}
+                                    {{ r.label }}
                                 </div>
                             </div>
                         </template>
@@ -425,12 +432,24 @@ const noSpendPct = computed(() => (d.value.days.tracked ? (d.value.days.noSpend 
                         <template v-else-if="current === 'summary'">
                             <div class="rise kicker" style="--d: 0">Tvoj {{ d.year }} v skratke</div>
                             <div class="rise sum-grid" style="--d: 1">
-                                <div><span class="muted">Zarobil</span><b>{{ eur(d.totals.income) }}</b></div>
-                                <div><span class="muted">Minul</span><b>{{ eur(d.totals.expense) }}</b></div>
-                                <div><span class="muted">Odložil</span><b>{{ num(d.totals.savingsRate) }} %</b></div>
-                                <div><span class="muted">Bez míňania</span><b>{{ num(d.days.noSpend) }} dní</b></div>
-                                <div v-if="d.categories.top[0]"><span class="muted">Top kategória</span><b>{{ d.categories.top[0].name }}</b></div>
-                                <div><span class="muted">Osobnosť</span><b>{{ d.persona.emoji }} {{ d.persona.title }}</b></div>
+                                <div>
+                                    <span class="muted">Zarobil</span><b>{{ eur(d.totals.income) }}</b>
+                                </div>
+                                <div>
+                                    <span class="muted">Minul</span><b>{{ eur(d.totals.expense) }}</b>
+                                </div>
+                                <div>
+                                    <span class="muted">Odložil</span><b>{{ num(d.totals.savingsRate) }} %</b>
+                                </div>
+                                <div>
+                                    <span class="muted">Bez míňania</span><b>{{ num(d.days.noSpend) }} dní</b>
+                                </div>
+                                <div v-if="d.categories.top[0]">
+                                    <span class="muted">Top kategória</span><b>{{ d.categories.top[0].name }}</b>
+                                </div>
+                                <div>
+                                    <span class="muted">Osobnosť</span><b>{{ d.persona.emoji }} {{ d.persona.title }}</b>
+                                </div>
                             </div>
                             <div class="rise actions" style="--d: 2" @pointerdown.stop @pointerup.stop>
                                 <button class="btn-light" :disabled="busy" @click="download(d)">

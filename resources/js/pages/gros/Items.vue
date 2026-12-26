@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import Card from '@/components/gros/Card.vue';
-import DeltaBadge from '@/components/gros/DeltaBadge.vue';
-import DonutChart from '@/components/gros/DonutChart.vue';
+import Breakdown from '@/components/gros/Breakdown.vue';
 import ItemDetailModal from '@/components/gros/ItemDetailModal.vue';
 import MonthlyBars from '@/components/gros/MonthlyBars.vue';
 import PeriodSelector from '@/components/gros/PeriodSelector.vue';
+import RankList from '@/components/gros/RankList.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
 interface Item {
@@ -64,7 +63,7 @@ const props = defineProps<{
     stopped: { name: string; category: string; lastDate: string; daysSince: number; purchases: number; intervalDays: number }[];
 }>();
 
-const { eur, num, primary, hexToRgba, formatDate } = useGros();
+const { eur, num, formatDate } = useGros();
 
 const catLabel = (key: string) => props.itemCategories[key] ?? key;
 const pct = (n: number) => num(Math.abs(n), Math.abs(n) >= 10 ? 0 : 1) + ' %';
@@ -73,15 +72,18 @@ const pct = (n: number) => num(Math.abs(n), Math.abs(n) >= 10 ? 0 : 1) + ' %';
 const openGroup = ref<string | null>(null);
 const category = ref<string | null>(null);
 
-const groupMax = computed(() => Math.max(1, ...props.groups.map((g) => Math.max(g.spent, g.previous ?? 0))));
 const activeGroup = computed(() => props.groups.find((g) => g.label === openGroup.value) ?? null);
 
-function toggleGroup(label: string) {
-    openGroup.value = openGroup.value === label ? null : label;
-    category.value = null;
-}
-function toggleCategory(key: string) {
-    category.value = category.value === key ? null : key;
+/** Klik na skupinu alebo jej kategóriu zúži zoznam položiek, druhý klik ho vráti. */
+function pickRow(row: { id: string | number }, parent: { id: string | number } | null) {
+    if (!parent) {
+        const same = openGroup.value === row.id && !category.value;
+        openGroup.value = same ? null : String(row.id);
+        category.value = null;
+    } else {
+        openGroup.value = String(parent.id);
+        category.value = category.value === row.id ? null : String(row.id);
+    }
 }
 function clearFilter() {
     openGroup.value = null;
@@ -91,6 +93,17 @@ function clearFilter() {
 function deltaPct(now: number, before: number | null): number | null {
     return before === null || before <= 0 ? null : ((now - before) / before) * 100;
 }
+const groupRows = computed(() =>
+    props.groups.map((g) => ({
+        id: g.label,
+        label: g.label,
+        color: g.color,
+        amount: g.spent,
+        delta: deltaPct(g.spent, g.previous),
+        isNew: g.previous !== null && g.previous <= 0 && g.spent > 0,
+        children: g.categories.map((c) => ({ id: c.key, label: c.label, amount: c.spent, delta: deltaPct(c.spent, c.previous) })),
+    })),
+);
 
 // ── Zoznam položiek ─────────────────────────────────────────────────────
 const sort = ref<'spent' | 'purchases'>('spent');
@@ -113,413 +126,203 @@ const filtered = computed(() => {
         .slice()
         .sort((a, b) => b[sort.value] - a[sort.value] || b.spent - a.spent);
 });
-const shown = computed(() => filtered.value.slice(0, 40));
-const shownMax = computed(() => Math.max(1, ...shown.value.map((i) => i[sort.value])));
+const limit = ref(9);
+const allPrices = ref(false);
+const shown = computed(() => filtered.value.slice(0, limit.value));
 const filterLabel = computed(() => (category.value ? catLabel(category.value) : openGroup.value));
 
 function qty(i: Item): string {
     return `${num(i.quantity, Number.isInteger(i.quantity) ? 0 : 2)} ${i.unit ?? 'ks'}`;
 }
 
-function chipStyle(active: boolean) {
-    return {
-        padding: '7px 12px',
-        borderRadius: '10px',
-        fontSize: '12.5px',
-        fontWeight: 700,
-        color: active ? '#fff' : '#61637a',
-        background: active ? primary.value : '#f1efe8',
-    };
-}
-
 // ── Pokrytie, mesiace, obchody ──────────────────────────────────────────
 const coveragePct = computed(() => (props.coverage.amount > 0 ? (props.coverage.amountWithReceipt / props.coverage.amount) * 100 : 0));
 
 const hasHistory = computed(() => props.monthly.some((m) => m.spent > 0));
+const bars = computed(() => {
+    const first = props.monthly.findIndex((m) => m.spent > 0);
+    return first < 0 ? [] : props.monthly.slice(first);
+});
 const monthBars = computed(() =>
-    props.monthly.map((m) => ({
-        label: m.label,
-        bars: [{ value: m.spent, color: m.current ? primary.value : hexToRgba(primary.value, 0.3), title: eur(m.spent) }],
-    })),
+    bars.value.map((m) => ({ label: m.label, bars: [{ value: m.spent, color: 'var(--g-accent)', title: eur(m.spent) }] })),
 );
-const merchantMax = computed(() => Math.max(1, ...props.merchants.map((m) => m.spent)));
+const activeMonth = computed(() => {
+    const i = props.period.key === 'month' ? bars.value.findIndex((m) => m.month === props.period.ref) : -1;
+    return i < 0 ? null : i;
+});
+const openMonth = (i: number) =>
+    router.get('/items', { period: 'month', ref: bars.value[i].month }, { preserveScroll: true, preserveState: true, replace: true });
+const shops = computed(() => props.merchants.map((m) => ({ label: m.merchant, note: `${m.receipts}×`, amount: m.spent })));
+const plural = (n: number, one: string, few: string, many: string) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
 
 const detail = ref<string | null>(null);
 </script>
 
 <template>
     <Head title="Položky" />
-    <GrosLayout title="Položky" subtitle="Čo kupuješ — z bločkov a faktúr priložených k výdavkom">
-        <div class="gros-rise">
-            <div
-                style="background: #fff; border-radius: 16px; padding: 12px 14px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05); margin-bottom: 14px"
-            >
-                <PeriodSelector :period="period" :data-range="dataRange" path="/items" />
-            </div>
+    <GrosLayout title="Položky" subtitle="Čo je na bločkoch a faktúrach pri výdavkoch">
+        <div class="g-page gros-rise">
+            <div class="period"><PeriodSelector :period="period" :data-range="dataRange" path="/items" /></div>
 
-            <Card v-if="!totals.receipts">
-                <div style="padding: 26px 10px; text-align: center">
-                    <div style="font-size: 15px; font-weight: 700; color: #20212e; margin-bottom: 6px">V tomto období nie je žiadny doklad</div>
-                    <div style="font-size: 13.5px; color: #9a9cab; font-weight: 500; line-height: 1.6; max-width: 440px; margin: 0 auto 16px">
-                        Pri pridávaní výdavku nahraj bloček alebo faktúru — PDF (napr. export z appky eBločky) alebo fotku. Položky sa vyčítajú samy.
+            <div class="g-grid">
+                <section v-if="!totals.receipts" class="g-card g-empty">
+                    <strong>V tomto období nie je žiadny doklad</strong>
+                    <p>Pri pridávaní výdavku nahraj bloček alebo faktúru, PDF (napríklad z appky eBločky) alebo fotku. Položky sa vyčítajú samy.</p>
+                    <Link href="/transactions" class="g-btn primary">Prejsť na transakcie</Link>
+                </section>
+
+                <section v-if="totals.receipts || hasHistory" class="g-card" :class="{ c8: totals.receipts }">
+                    <template v-if="totals.receipts">
+                        <p class="g-lead">Položky na dokladoch{{ period.key === 'all' ? '' : `, ${period.label}` }}</p>
+                        <p class="g-hero">{{ eur(totals.spent) }}</p>
+                        <p class="g-note">
+                            {{ plural(totals.receipts, 'doklad', 'doklady', 'dokladov')
+                            }}<template v-if="totals.deposits > 0">, zálohy {{ eur(totals.deposits) }}</template>
+                        </p>
+                    </template>
+                    <h2 v-else class="g-h2">Doklady po mesiacoch</h2>
+                    <MonthlyBars
+                        v-if="hasHistory"
+                        style="margin-top: 48px"
+                        :items="monthBars"
+                        :height="150"
+                        :bar-max="34"
+                        :active="activeMonth"
+                        pickable
+                        @pick="openMonth"
+                    />
+                </section>
+
+                <section v-if="totals.receipts" class="g-card c4 side">
+                    <div v-if="prices.basketChangePct !== null">
+                        <p class="g-lead">
+                            Tvoj košík {{ prices.basketChangePct > 0 ? 'zdražel' : prices.basketChangePct < 0 ? 'zlacnel' : 'drží ceny' }}
+                        </p>
+                        <p class="g-figure" :class="prices.basketChangePct > 0 ? 'g-bad' : 'g-good'">
+                            {{ prices.basketChangePct > 0 ? '+' : prices.basketChangePct < 0 ? '−' : '' }}{{ pct(prices.basketChangePct) }}
+                        </p>
+                        <p class="g-note">{{ plural(prices.compared, 'položka', 'položky', 'položiek') }}, vždy v tom istom obchode</p>
                     </div>
-                    <Link
-                        href="/transactions"
-                        style="display: inline-block; color: #fff; font-weight: 800; font-size: 14px; padding: 12px 18px; border-radius: 13px"
-                        :style="{ background: primary }"
-                    >
-                        Prejsť na transakcie
-                    </Link>
-                </div>
-            </Card>
-
-            <template v-else>
-                <!-- Čísla obdobia -->
-                <div style="display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 14px">
-                    <div style="flex: 1; min-width: 160px">
-                        <Card>
-                            <div style="font-size: 11px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Minuté na položky</div>
-                            <div class="font-display" style="font-size: 24px; font-weight: 800; margin-top: 4px">{{ eur(totals.spent) }}</div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 3px">
-                                {{ totals.receipts }} {{ totals.receipts === 1 ? 'doklad' : totals.receipts < 5 ? 'doklady' : 'dokladov' }}
-                                <template v-if="totals.deposits > 0"> · zálohy {{ eur(totals.deposits) }}</template>
-                            </div>
-                        </Card>
+                    <div>
+                        <p class="g-lead">Ušetrené na zľavách</p>
+                        <p class="g-figure">{{ eur(totals.discounts) }}</p>
+                        <p class="g-note">{{ pct(totals.promoSharePct) }} nákupu bolo v akcii</p>
                     </div>
-                    <div style="flex: 1; min-width: 160px">
-                        <Card>
-                            <div style="font-size: 11px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Ušetrené na zľavách</div>
-                            <div class="font-display" style="font-size: 24px; font-weight: 800; margin-top: 4px; color: #2ba35a">
-                                {{ eur(totals.discounts) }}
-                            </div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 3px">
-                                {{ pct(totals.promoSharePct) }} nákupu bolo v akcii
-                            </div>
-                        </Card>
+                    <div>
+                        <p class="g-lead">Výdavky s dokladom</p>
+                        <p class="g-figure">{{ pct(coveragePct) }}</p>
+                        <span class="track"><i :style="{ width: Math.min(100, coveragePct) + '%' }"></i></span>
+                        <p class="g-note">{{ coverage.withReceipt }} z {{ coverage.transactions }} nákupov</p>
                     </div>
-                    <div style="flex: 1; min-width: 160px">
-                        <Card>
-                            <div style="font-size: 11px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Pokrytie dokladmi</div>
-                            <div class="font-display" style="font-size: 24px; font-weight: 800; margin-top: 4px">{{ pct(coveragePct) }}</div>
-                            <div style="height: 6px; background: #f1efe8; border-radius: 4px; overflow: hidden; margin-top: 7px">
-                                <div
-                                    :style="{ height: '100%', width: Math.min(100, coveragePct) + '%', background: primary, borderRadius: '4px' }"
-                                ></div>
-                            </div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 6px">
-                                {{ coverage.withReceipt }} z {{ coverage.transactions }} nákupov má doklad
-                            </div>
-                        </Card>
-                    </div>
-                    <div v-if="prices.basketChangePct !== null" style="flex: 1; min-width: 160px">
-                        <Card>
-                            <div style="font-size: 11px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Tvoj košík</div>
-                            <div
-                                class="font-display"
-                                style="font-size: 24px; font-weight: 800; margin-top: 4px"
-                                :style="{ color: prices.basketChangePct > 0.05 ? '#e8544e' : prices.basketChangePct < -0.05 ? '#2ba35a' : '#20212e' }"
-                            >
-                                {{ prices.basketChangePct > 0 ? '+' : prices.basketChangePct < 0 ? '−' : '' }}{{ pct(prices.basketChangePct) }}
-                            </div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 600; margin-top: 3px">
-                                zmena cien {{ prices.compared }} opakovane kupovaných položiek, vždy v tom istom obchode
-                            </div>
-                        </Card>
-                    </div>
-                </div>
+                </section>
 
-                <div style="display: flex; flex-wrap: wrap; gap: 14px">
-                    <!-- Skupiny a kategórie -->
-                    <div style="flex: 1; min-width: 300px">
-                        <Card title="Kam to ide">
-                            <div v-if="previousLabel" style="font-size: 12px; color: #9a9cab; font-weight: 500; margin-top: 4px">
-                                oproti: {{ previousLabel }}
-                            </div>
-                            <div style="display: flex; justify-content: center; margin: 18px 0 16px">
-                                <DonutChart :parts="groups.map((g) => ({ color: g.color, value: g.spent }))" :size="150" :inset="26">
-                                    <div style="font-size: 11px; font-weight: 600; color: #9a9cab">Spolu</div>
-                                    <div class="font-display" style="font-weight: 800; font-size: 15px">{{ eur(totals.spent) }}</div>
-                                </DonutChart>
-                            </div>
-
-                            <div v-for="g in groups" :key="g.label" style="margin-bottom: 4px">
-                                <button
-                                    type="button"
-                                    style="width: 100%; text-align: left; padding: 8px; border-radius: 12px"
-                                    :style="{ background: openGroup === g.label ? '#faf9f5' : 'transparent' }"
-                                    :title="`Rozbaliť kategórie: ${g.label}`"
-                                    @click="toggleGroup(g.label)"
-                                >
-                                    <div style="display: flex; align-items: center; gap: 9px; margin-bottom: 6px">
-                                        <span
-                                            style="width: 10px; height: 10px; border-radius: 4px; flex-shrink: 0"
-                                            :style="{ background: g.color }"
-                                        ></span>
-                                        <span style="flex: 1; min-width: 0; font-size: 13.5px; font-weight: 700">{{ g.label }}</span>
-                                        <DeltaBadge v-if="deltaPct(g.spent, g.previous) !== null" :pct="deltaPct(g.spent, g.previous)" invert />
-                                        <span v-else-if="g.previous !== null && g.spent > 0" style="font-size: 11px; font-weight: 800; color: #9a9cab"
-                                            >NOVÉ</span
-                                        >
-                                        <span style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(g.spent) }}</span>
-                                    </div>
-                                    <div style="height: 6px; background: #f1efe8; border-radius: 4px; overflow: hidden">
-                                        <div
-                                            :style="{
-                                                height: '100%',
-                                                width: (g.spent / groupMax) * 100 + '%',
-                                                background: g.color,
-                                                borderRadius: '4px',
-                                            }"
-                                        ></div>
-                                    </div>
-                                </button>
-
-                                <!-- Kategórie rozbalenej skupiny -->
-                                <div v-if="openGroup === g.label" style="padding: 4px 8px 8px 27px">
-                                    <button
-                                        v-for="c in g.categories"
-                                        :key="c.key"
-                                        type="button"
-                                        style="
-                                            width: 100%;
-                                            display: flex;
-                                            align-items: center;
-                                            gap: 8px;
-                                            text-align: left;
-                                            padding: 7px 9px;
-                                            border-radius: 10px;
-                                        "
-                                        :style="{ background: category === c.key ? hexToRgba(g.color, 0.12) : 'transparent' }"
-                                        :title="`Zobraziť položky: ${c.label}`"
-                                        @click="toggleCategory(c.key)"
-                                    >
-                                        <span
-                                            style="flex: 1; min-width: 0; font-size: 13px; font-weight: 600"
-                                            :style="{ color: category === c.key ? g.color : '#3d3f4e' }"
-                                        >
-                                            {{ c.label }}
-                                        </span>
-                                        <DeltaBadge v-if="deltaPct(c.spent, c.previous) !== null" :pct="deltaPct(c.spent, c.previous)" invert />
-                                        <span style="font-size: 13px; font-weight: 800; white-space: nowrap">{{ eur(c.spent) }}</span>
-                                    </button>
-                                </div>
-                            </div>
-                        </Card>
-                    </div>
-
-                    <!-- Položky -->
-                    <div style="flex: 1.4; min-width: 320px">
-                        <Card :title="filterLabel ? `Položky · ${filterLabel}` : 'Čo kupuješ najviac'">
-                            <template #right>
-                                <div style="display: flex; gap: 6px">
-                                    <button type="button" :style="chipStyle(sort === 'spent')" @click="sort = 'spent'">Podľa útraty</button>
-                                    <button type="button" :style="chipStyle(sort === 'purchases')" @click="sort = 'purchases'">Podľa počtu</button>
-                                </div>
-                            </template>
-
-                            <div style="display: flex; align-items: center; gap: 8px; margin-top: 14px">
-                                <input v-model="query" type="search" placeholder="Hľadať položku…" class="gros-input" style="flex: 1; min-width: 0" />
-                                <button
-                                    v-if="filterLabel"
-                                    type="button"
-                                    style="
-                                        padding: 9px 11px;
-                                        border-radius: 10px;
-                                        background: #f1efe8;
-                                        color: #61637a;
-                                        font-size: 12.5px;
-                                        font-weight: 700;
-                                        white-space: nowrap;
-                                    "
-                                    @click="clearFilter"
-                                >
-                                    Všetky kategórie
+                <template v-if="totals.receipts">
+                    <div class="c5 stack">
+                        <section class="g-card">
+                            <h2 class="g-h2">Kam to ide</h2>
+                            <p v-if="previousLabel" class="g-note" style="margin-top: 3px">zmena oproti: {{ previousLabel }}</p>
+                            <Breakdown :rows="groupRows" :picked="category ?? openGroup" expand-on-pick @pick="pickRow" />
+                        </section>
+                        <section v-if="shops.length" class="g-card">
+                            <h2 class="g-h2">Kde nakupuješ</h2>
+                            <RankList :rows="shops" />
+                        </section>
+                        <section v-if="fresh.length" class="g-card">
+                            <h2 class="g-h2">Nové v košíku</h2>
+                            <div class="rows">
+                                <button v-for="f in fresh" :key="f.name" type="button" class="g-row click" @click="detail = f.name">
+                                    <span class="grow">
+                                        <span class="name">{{ f.name }}</span>
+                                        <span class="sub">{{ catLabel(f.category) }}, prvýkrát {{ formatDate(f.date) }}</span>
+                                    </span>
+                                    <span class="sum">{{ eur(f.spent) }}</span>
                                 </button>
                             </div>
-
-                            <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 12px">
-                                <button
-                                    v-for="i in shown"
-                                    :key="i.name + i.category"
-                                    type="button"
-                                    class="gros-item-row"
-                                    style="text-align: left; padding: 8px; border-radius: 12px"
-                                    :title="`Detail: ${i.name}`"
-                                    @click="detail = i.name"
-                                >
-                                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px">
-                                        <span
-                                            style="
-                                                font-size: 13.5px;
-                                                font-weight: 700;
-                                                min-width: 0;
-                                                overflow: hidden;
-                                                text-overflow: ellipsis;
-                                                white-space: nowrap;
-                                            "
+                        </section>
+                        <section v-if="stopped.length" class="g-card">
+                            <h2 class="g-h2">Už dlho nekúpené</h2>
+                            <div class="rows">
+                                <button v-for="s in stopped" :key="s.name" type="button" class="g-row click" @click="detail = s.name">
+                                    <span class="grow">
+                                        <span class="name">{{ s.name }}</span>
+                                        <span class="sub"
+                                            >bývalo každých {{ num(s.intervalDays, 0) }} dní, naposledy {{ formatDate(s.lastDate) }}</span
                                         >
-                                            {{ i.name }}
-                                        </span>
-                                        <span style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(i.spent) }}</span>
-                                    </div>
-                                    <div style="height: 6px; background: #f1efe8; border-radius: 4px; overflow: hidden">
-                                        <div
-                                            :style="{
-                                                height: '100%',
-                                                width: (i[sort] / shownMax) * 100 + '%',
-                                                background: primary,
-                                                borderRadius: '4px',
-                                            }"
-                                        ></div>
-                                    </div>
-                                    <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 5px">
-                                        {{ catLabel(i.category) }} · {{ i.purchases }}× · {{ qty(i) }}
-                                        <template v-if="i.averagePrice !== null"> · ⌀ {{ eur(i.averagePrice) }}</template>
-                                        <span v-if="i.discount > 0" style="color: #2ba35a"> · zľava {{ eur(i.discount) }}</span>
-                                    </div>
+                                    </span>
+                                    <span class="sum">{{ s.daysSince }} dní</span>
                                 </button>
-                                <div v-if="!shown.length" style="color: #b0b2bd; font-weight: 600; font-size: 14px; padding: 12px 8px">
-                                    Žiadne položky.
-                                </div>
-                                <div
-                                    v-if="filtered.length > shown.length"
-                                    style="color: #b0b2bd; font-weight: 600; font-size: 12px; padding: 6px 8px"
-                                >
-                                    a ďalších {{ filtered.length - shown.length }} — zúž výber hľadaním alebo kategóriou
-                                </div>
                             </div>
-                        </Card>
+                        </section>
                     </div>
-                </div>
 
-                <!-- Obchody -->
-                <div v-if="merchants.length" style="margin-top: 14px">
-                    <Card title="Kde nakupuješ">
-                        <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px">
-                            <div v-for="m in merchants" :key="m.merchant">
-                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px">
-                                    <span style="font-size: 13.5px; font-weight: 600"
-                                        >{{ m.merchant }}<span style="color: #b0b2bd; font-weight: 500"> · {{ m.receipts }}×</span></span
-                                    >
-                                    <span style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(m.spent) }}</span>
-                                </div>
-                                <div style="height: 7px; background: #f1efe8; border-radius: 5px; overflow: hidden">
-                                    <div
-                                        :style="{
-                                            height: '100%',
-                                            width: (m.spent / merchantMax) * 100 + '%',
-                                            background: primary,
-                                            borderRadius: '5px',
-                                        }"
-                                    ></div>
-                                </div>
+                    <section class="g-card c7">
+                        <div class="g-head">
+                            <h2>{{ filterLabel ?? 'Čo kupuješ najviac' }}</h2>
+                            <button v-if="filterLabel" type="button" class="g-textlink" @click="clearFilter">Všetky položky</button>
+                        </div>
+                        <div class="tools">
+                            <input v-model="query" type="search" placeholder="Hľadať položku" aria-label="Hľadať položku" class="gros-input" />
+                            <div class="g-chips">
+                                <button type="button" class="g-chip" :class="{ on: sort === 'spent' }" @click="sort = 'spent'">Podľa sumy</button>
+                                <button type="button" class="g-chip" :class="{ on: sort === 'purchases' }" @click="sort = 'purchases'">
+                                    Podľa počtu
+                                </button>
                             </div>
                         </div>
-                    </Card>
-                </div>
-            </template>
-
-            <!-- Vývoj po mesiacoch — nezávisí od toho, či má zvolené obdobie doklady -->
-            <div v-if="hasHistory" style="margin-top: 14px">
-                <Card title="Útrata z dokladov po mesiacoch">
-                    <div style="margin-top: 18px">
-                        <MonthlyBars :items="monthBars" :height="170" :bar-max="26" />
-                    </div>
-                </Card>
-            </div>
-
-            <div style="display: flex; flex-wrap: wrap; gap: 14px; margin-top: 14px">
-                <!-- Ceny -->
-                <div v-if="prices.items.length" style="flex: 1.2; min-width: 300px">
-                    <Card title="Čo zdraželo a zlacnelo">
-                        <div style="font-size: 12px; color: #9a9cab; font-weight: 500; margin-top: 4px">
-                            bežná cena pri prvom a poslednom nákupe v tom istom obchode, za celú históriu
-                        </div>
-                        <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 12px">
-                            <button
-                                v-for="p in prices.items"
-                                :key="p.name"
-                                type="button"
-                                class="gros-item-row"
-                                style="display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px; border-radius: 12px"
-                                @click="detail = p.name"
-                            >
-                                <div style="flex: 1; min-width: 0">
-                                    <div style="font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                                        {{ p.name }}
-                                    </div>
-                                    <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">
-                                        {{ p.merchant }}: {{ eur(p.firstPrice) }} ({{ formatDate(p.firstDate) }}) → {{ eur(p.lastPrice) }} ({{
-                                            formatDate(p.lastDate)
-                                        }})
-                                        <template v-if="p.otherMerchants > 0">
-                                            · + {{ p.otherMerchants }} {{ p.otherMerchants === 1 ? 'ďalší obchod' : 'ďalšie obchody' }}</template
-                                        >
-                                        formatDate(p.lastDate) }})
-                                    </div>
-                                </div>
-                                <span
-                                    style="font-size: 12px; font-weight: 800; padding: 4px 8px; border-radius: 8px; white-space: nowrap"
-                                    :style="{
-                                        color: p.changePct > 0 ? '#e8544e' : '#2ba35a',
-                                        background: p.changePct > 0 ? '#fdeeed' : '#eefaf1',
-                                    }"
-                                >
-                                    {{ p.changePct > 0 ? '▲' : '▼' }} {{ pct(p.changePct) }}
+                        <div class="rows">
+                            <button v-for="i in shown" :key="i.name + i.category" type="button" class="g-row click" @click="detail = i.name">
+                                <span class="grow">
+                                    <span class="name">{{ i.name }}</span>
+                                    <span class="sub"
+                                        >{{ catLabel(i.category) }}, {{ i.purchases }}×, {{ qty(i)
+                                        }}<template v-if="i.averagePrice !== null"> po {{ eur(i.averagePrice) }}</template></span
+                                    >
+                                </span>
+                                <span class="money">
+                                    <span class="sum">{{ eur(i.spent) }}</span>
+                                    <span v-if="i.discount > 0" class="sub g-good">zľava {{ eur(i.discount) }}</span>
                                 </span>
                             </button>
                         </div>
-                    </Card>
-                </div>
+                        <p v-if="!shown.length" class="g-note">Nič také na dokladoch nie je.</p>
+                        <button v-if="filtered.length > shown.length" type="button" class="g-note g-textlink" @click="limit += 40">
+                            Zobraziť ďalšie ({{ filtered.length - shown.length }})
+                        </button>
+                    </section>
+                </template>
 
-                <!-- Nové a opustené -->
-                <div v-if="fresh.length || stopped.length" style="flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 14px">
-                    <Card v-if="fresh.length" :title="`Nové v košíku · ${period.label}`">
-                        <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 12px">
-                            <button
-                                v-for="f in fresh"
-                                :key="f.name"
-                                type="button"
-                                class="gros-item-row"
-                                style="display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px; border-radius: 12px"
-                                @click="detail = f.name"
-                            >
-                                <div style="flex: 1; min-width: 0">
-                                    <div style="font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                                        {{ f.name }}
-                                    </div>
-                                    <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">
-                                        {{ catLabel(f.category) }} · prvýkrát {{ formatDate(f.date) }}
-                                    </div>
-                                </div>
-                                <span style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(f.spent) }}</span>
-                            </button>
-                        </div>
-                    </Card>
-
-                    <Card v-if="stopped.length" title="Prestal si kupovať">
-                        <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 12px">
-                            <button
-                                v-for="s in stopped"
-                                :key="s.name"
-                                type="button"
-                                class="gros-item-row"
-                                style="display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px; border-radius: 12px"
-                                @click="detail = s.name"
-                            >
-                                <div style="flex: 1; min-width: 0">
-                                    <div style="font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                                        {{ s.name }}
-                                    </div>
-                                    <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">
-                                        {{ s.purchases }}× zhruba každých {{ num(s.intervalDays, 0) }} dní · naposledy {{ formatDate(s.lastDate) }}
-                                    </div>
-                                </div>
-                                <span style="font-size: 12px; font-weight: 700; color: #9a9cab; white-space: nowrap">{{ s.daysSince }} dní</span>
-                            </button>
-                        </div>
-                    </Card>
-                </div>
+                <section v-if="prices.items.length" class="g-card">
+                    <h2 class="g-h2">Čo zdraželo a zlacnelo</h2>
+                    <p class="g-note" style="margin-top: 3px">prvý a posledný nákup v tom istom obchode, za celú históriu</p>
+                    <div class="rows two">
+                        <button
+                            v-for="p in prices.items.slice(0, allPrices ? undefined : 6)"
+                            :key="p.name"
+                            type="button"
+                            class="g-row click"
+                            @click="detail = p.name"
+                        >
+                            <span class="grow">
+                                <span class="name">{{ p.name }}</span>
+                                <span class="sub"
+                                    >{{ p.merchant }}, {{ formatDate(p.firstDate) }} až {{ formatDate(p.lastDate)
+                                    }}<template v-if="p.otherMerchants > 0">
+                                        a {{ plural(p.otherMerchants, 'ďalší obchod', 'ďalšie obchody', 'ďalších obchodov') }}</template
+                                    ></span
+                                >
+                            </span>
+                            <span class="money">
+                                <span class="sum">{{ eur(p.firstPrice) }} → {{ eur(p.lastPrice) }}</span>
+                                <span class="sub" :class="p.changePct > 0 ? 'g-bad' : 'g-good'"
+                                    >{{ p.changePct > 0 ? '+' : '−' }}{{ pct(p.changePct) }}</span
+                                >
+                            </span>
+                        </button>
+                    </div>
+                    <button v-if="prices.items.length > 6 && !allPrices" type="button" class="g-note g-textlink" @click="allPrices = true">
+                        Zobraziť ďalšie ({{ prices.items.length - 6 }})
+                    </button>
+                </section>
             </div>
         </div>
 
@@ -528,7 +331,66 @@ const detail = ref<string | null>(null);
 </template>
 
 <style scoped>
-.gros-item-row:hover {
-    background: #faf9f5;
+.period {
+    margin-bottom: 14px;
+}
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.stack > :last-child {
+    flex: 1;
+}
+.two {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+    column-gap: 26px;
+}
+.side {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 18px;
+}
+.track {
+    display: block;
+    height: 6px;
+    margin: 6px 0;
+    border-radius: 3px;
+    background: var(--g-track);
+}
+.track i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--g-accent);
+}
+.tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0 6px;
+}
+.tools input {
+    min-width: 160px;
+    flex: 1;
+}
+.rows {
+    margin: 6px -10px 4px;
+}
+.g-row {
+    width: 100%;
+    text-align: left;
+}
+.g-row .name,
+.g-row .sub,
+.g-row .sum {
+    display: block;
+}
+.money {
+    flex-shrink: 0;
+    text-align: right;
 }
 </style>

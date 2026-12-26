@@ -1,152 +1,259 @@
 <script setup lang="ts">
-import GrosLayout from '@/layouts/GrosLayout.vue';
 import { useGros } from '@/composables/useGros';
-import { Head, Link, useForm } from '@inertiajs/vue3';
-import { gradient } from '@/lib/gros';
-
-const { ref: gref, settings, eur, primary } = useGros();
+import { useTone, type Tone } from '@/composables/useTone';
+import GrosLayout from '@/layouts/GrosLayout.vue';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { Check } from 'lucide-vue-next';
+import { ref } from 'vue';
 
 const props = defineProps<{
     plan: { monthlyIncome: number | null; savingsGoal: number; estimate: number };
 }>();
 
-const form = useForm({
+const { ref: gref, settings, eur } = useGros();
+const { tone } = useTone();
+
+const tones: { key: Tone; label: string }[] = [
+    { key: 'dark', label: 'Tmavý' },
+    { key: 'light', label: 'Svetlý' },
+];
+
+// Vzhľad sa ukladá hneď po kliknutí, plán až tlačidlom
+const look = ref({
     accent: settings.value.accent,
     show_decimals: settings.value.showDecimals,
     privacy_mode: settings.value.privacyMode,
 });
-
-function save() {
-    form.put('/settings/preferences', { preserveScroll: true });
+function change(part: Partial<typeof look.value>) {
+    const before = { ...look.value };
+    Object.assign(look.value, part);
+    router.put('/settings/preferences', look.value, { preserveScroll: true, preserveState: true, onError: () => (look.value = before) });
 }
 
 const planForm = useForm({
     monthly_income: props.plan.monthlyIncome !== null ? String(props.plan.monthlyIncome) : '',
     savings_goal: props.plan.savingsGoal ? String(props.plan.savingsGoal) : '',
 });
-
+const parse = (v: string) => parseFloat(String(v).replace(/\s/g, '').replace(',', '.'));
 function savePlan() {
     planForm
         .transform((d) => ({
-            monthly_income: String(d.monthly_income).trim() === '' ? null : parseFloat(String(d.monthly_income).replace(/\s/g, '').replace(',', '.')),
-            savings_goal: String(d.savings_goal).trim() === '' ? 0 : parseFloat(String(d.savings_goal).replace(/\s/g, '').replace(',', '.')),
+            monthly_income: String(d.monthly_income).trim() === '' ? null : parse(d.monthly_income),
+            savings_goal: String(d.savings_goal).trim() === '' ? 0 : parse(d.savings_goal),
         }))
         .put('/settings/plan', { preserveScroll: true });
 }
-
-const cardShadow = '0 4px 18px rgba(60,55,40,.05)';
 </script>
 
 <template>
     <Head title="Nastavenia" />
-    <GrosLayout title="Nastavenia" subtitle="Vzhľad a súkromie">
-        <div class="gros-rise" style="max-width: 640px">
-            <!-- Mesačný plán (safe-to-spend) -->
-            <div style="background: #fff; border-radius: 20px; padding: 24px; margin-bottom: 14px" :style="{ boxShadow: cardShadow }">
-                <div class="font-display" style="font-weight: 700; font-size: 17px; letter-spacing: -0.3px">Mesačný plán míňania 🎯</div>
-                <div style="font-size: 13px; color: #8a8c9a; font-weight: 500; margin-top: 4px">Podľa toho ti Prehľad počíta „koľko môžeš ešte minúť" a denný limit.</div>
-
-                <div style="display: flex; gap: 14px; margin-top: 18px; flex-wrap: wrap">
-                    <div style="flex: 1; min-width: 200px">
-                        <label class="gros-label">Mesačný príjem (čistý)</label>
-                        <div class="gros-amount-wrap">
-                            <input v-model="planForm.monthly_income" type="text" inputmode="decimal" placeholder="odhad z histórie" class="gros-amount" style="font-size: 18px" />
-                            <span style="font-weight: 800; font-size: 16px; color: #b8b6ac">€</span>
-                        </div>
-                        <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 6px">Prázdne = odhad z histórie (~{{ eur(plan.estimate) }}/mes.)</div>
+    <GrosLayout title="Nastavenia" subtitle="Vzhľad sa ukladá hneď po kliknutí">
+        <div class="g-page gros-rise">
+            <div class="g-grid">
+                <section class="g-card half">
+                    <h2 class="g-h2">Vzhľad</h2>
+                    <div class="tones" role="group" aria-label="Vzhľad">
+                        <button
+                            v-for="t in tones"
+                            :key="t.key"
+                            type="button"
+                            :class="[t.key, { on: tone === t.key }]"
+                            :aria-pressed="tone === t.key"
+                            @click="tone = t.key"
+                        >
+                            <span class="mini"><i></i><i></i><i></i></span>
+                            {{ t.label }}
+                        </button>
                     </div>
-                    <div style="flex: 1; min-width: 200px">
-                        <label class="gros-label">Sporiaci cieľ / mesiac</label>
-                        <div class="gros-amount-wrap">
-                            <input v-model="planForm.savings_goal" type="text" inputmode="decimal" placeholder="0" class="gros-amount" style="font-size: 18px" />
-                            <span style="font-weight: 800; font-size: 16px; color: #b8b6ac">€</span>
-                        </div>
-                        <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 6px">Koľko chceš každý mesiac odložiť bokom.</div>
+                    <h3>Farba</h3>
+                    <div class="accents">
+                        <button
+                            v-for="(c, i) in gref.accentOptions"
+                            :key="c"
+                            type="button"
+                            :style="{ background: c }"
+                            :aria-label="`Farba ${i + 1}`"
+                            :aria-pressed="look.accent === c"
+                            @click="change({ accent: c })"
+                        >
+                            <Check v-if="look.accent === c" :size="18" :stroke-width="3" />
+                        </button>
                     </div>
-                </div>
+                    <p class="g-note">Vzhľad platí pre tento prehliadač, farba pre celý účet.</p>
+                </section>
 
-                <button
-                    type="button"
-                    style="margin-top: 18px; color: #fff; font-weight: 800; font-size: 14px; padding: 12px 22px; border-radius: 13px"
-                    :style="{ background: primary, opacity: planForm.processing ? 0.7 : 1 }"
-                    :disabled="planForm.processing"
-                    @click="savePlan"
-                >
-                    Uložiť plán
-                </button>
-            </div>
+                <form class="g-card half plan" @submit.prevent="savePlan">
+                    <h2 class="g-h2">Mesačný plán</h2>
+                    <p class="g-note">Z neho Prehľad počíta, koľko ešte môžeš minúť a denný limit.</p>
+                    <label>
+                        <span class="gros-label">Čistý príjem za mesiac</span>
+                        <span class="gros-amount-wrap">
+                            <input
+                                v-model="planForm.monthly_income"
+                                type="text"
+                                inputmode="decimal"
+                                placeholder="odhad z histórie"
+                                class="gros-amount"
+                            />
+                            <span>€</span>
+                        </span>
+                        <span class="g-note" :class="{ 'g-bad': planForm.errors.monthly_income }">
+                            {{ planForm.errors.monthly_income ?? `Prázdne znamená odhad z histórie, teraz ${eur(plan.estimate)}.` }}
+                        </span>
+                    </label>
+                    <label>
+                        <span class="gros-label">Odložiť bokom za mesiac</span>
+                        <span class="gros-amount-wrap">
+                            <input v-model="planForm.savings_goal" type="text" inputmode="decimal" placeholder="0" class="gros-amount" />
+                            <span>€</span>
+                        </span>
+                        <span v-if="planForm.errors.savings_goal" class="g-note g-bad">{{ planForm.errors.savings_goal }}</span>
+                    </label>
+                    <button type="submit" class="g-btn primary" :disabled="planForm.processing || !planForm.isDirty">Uložiť plán</button>
+                </form>
 
-            <!-- Accent -->
-            <div style="background: #fff; border-radius: 20px; padding: 24px" :style="{ boxShadow: cardShadow }">
-                <div class="font-display" style="font-weight: 700; font-size: 17px; letter-spacing: -0.3px">Akcentová farba</div>
-                <div style="font-size: 13px; color: #8a8c9a; font-weight: 500; margin-top: 4px">Ladí gradienty, tlačidlá a zvýraznenia v celej aplikácii.</div>
-                <div style="display: flex; gap: 12px; margin-top: 18px; flex-wrap: wrap">
+                <section class="g-card">
+                    <h2 class="g-h2">Sumy</h2>
                     <button
-                        v-for="c in gref.accentOptions"
-                        :key="c"
                         type="button"
-                        style="width: 48px; height: 48px; border-radius: 15px; cursor: pointer; position: relative; border: 3px solid transparent"
-                        :style="{ background: gradient(c), borderColor: form.accent === c ? '#20212e' : 'transparent' }"
-                        @click="form.accent = c"
+                        class="g-row click"
+                        role="switch"
+                        :aria-checked="look.show_decimals"
+                        @click="change({ show_decimals: !look.show_decimals })"
                     >
-                        <svg v-if="form.accent === c" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="position: absolute; inset: 0; margin: auto"><path d="M20 6L9 17l-5-5" /></svg>
+                        <span class="grow"><span class="name">Ukazovať centy</span><span class="sub">1 234,56 € namiesto 1 235 €</span></span>
+                        <span class="switch"></span>
                     </button>
-                </div>
+                    <button
+                        type="button"
+                        class="g-row click"
+                        role="switch"
+                        :aria-checked="look.privacy_mode"
+                        @click="change({ privacy_mode: !look.privacy_mode })"
+                    >
+                        <span class="grow"><span class="name">Súkromný režim</span><span class="sub">Všetky sumy sa skryjú za bodky</span></span>
+                        <span class="switch"></span>
+                    </button>
+                </section>
             </div>
-
-            <!-- Toggles -->
-            <div style="background: #fff; border-radius: 20px; padding: 8px; margin-top: 14px" :style="{ boxShadow: cardShadow }">
-                <button type="button" style="display: flex; align-items: center; gap: 14px; padding: 16px; width: 100%; text-align: left; border-radius: 14px" @click="form.show_decimals = !form.show_decimals">
-                    <div style="flex: 1">
-                        <div style="font-size: 15px; font-weight: 700">Zobrazovať desatinné miesta</div>
-                        <div style="font-size: 12.5px; color: #8a8c9a; font-weight: 500; margin-top: 2px">Napr. 1 234,56 € namiesto 1 235 €.</div>
-                    </div>
-                    <span style="width: 46px; height: 28px; border-radius: 20px; flex-shrink: 0; transition: background 0.2s; position: relative" :style="{ background: form.show_decimals ? '#2ba35a' : '#dcdace' }">
-                        <span style="position: absolute; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: left 0.2s; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2)" :style="{ left: form.show_decimals ? '21px' : '3px' }"></span>
-                    </span>
-                </button>
-                <div style="height: 1px; background: #f1efe8; margin: 0 16px"></div>
-                <button type="button" style="display: flex; align-items: center; gap: 14px; padding: 16px; width: 100%; text-align: left; border-radius: 14px" @click="form.privacy_mode = !form.privacy_mode">
-                    <div style="flex: 1">
-                        <div style="font-size: 15px; font-weight: 700">Súkromný režim</div>
-                        <div style="font-size: 12.5px; color: #8a8c9a; font-weight: 500; margin-top: 2px">Skryje všetky sumy ako ••••• €.</div>
-                    </div>
-                    <span style="width: 46px; height: 28px; border-radius: 20px; flex-shrink: 0; transition: background 0.2s; position: relative" :style="{ background: form.privacy_mode ? '#2ba35a' : '#dcdace' }">
-                        <span style="position: absolute; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: left 0.2s; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2)" :style="{ left: form.privacy_mode ? '21px' : '3px' }"></span>
-                    </span>
-                </button>
-            </div>
-
-            <button
-                type="button"
-                style="margin-top: 16px; color: #fff; font-weight: 800; font-size: 15px; padding: 14px 26px; border-radius: 14px"
-                :style="{ background: form.accent, opacity: form.processing ? 0.7 : 1 }"
-                :disabled="form.processing"
-                @click="save"
-            >
-                Uložiť nastavenia
-            </button>
-
-            <!-- Account links -->
-            <div style="background: #fff; border-radius: 20px; padding: 8px; margin-top: 24px" :style="{ boxShadow: cardShadow }">
-                <div class="font-display" style="font-weight: 700; font-size: 15px; padding: 14px 16px 6px">Účet</div>
-                <Link href="/categories" style="display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-radius: 12px; font-size: 14px; font-weight: 600">
-                    Kategórie
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c4c2ba" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6" /></svg>
-                </Link>
-                <Link href="/settings/profile" style="display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-radius: 12px; font-size: 14px; font-weight: 600">
-                    Profil a e-mail
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c4c2ba" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6" /></svg>
-                </Link>
-                <Link href="/settings/password" style="display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-radius: 12px; font-size: 14px; font-weight: 600">
-                    Zmena hesla
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c4c2ba" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6" /></svg>
-                </Link>
-                <Link href="/logout" method="post" as="button" style="display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; color: #e8544e; width: 100%; text-align: left">
-                    Odhlásiť sa
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></svg>
-                </Link>
-            </div>
+            <Link href="/logout" method="post" as="button" class="g-btn out">Odhlásiť sa</Link>
         </div>
     </GrosLayout>
 </template>
+
+<style scoped>
+.tones {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 16px;
+}
+.tones button {
+    padding: 8px 8px 10px;
+    border: 2px solid var(--g-line);
+    border-radius: 18px;
+    font-size: 14px;
+    font-weight: 500;
+}
+.tones .on {
+    border-color: var(--g-accent);
+}
+/* náhľady majú pevné farby, ukazujú druhý vzhľad */
+.mini {
+    display: grid;
+    height: 84px;
+    grid-template-columns: 1.7fr 1fr;
+    gap: 6px;
+    margin-bottom: 9px;
+    padding: 10px;
+    border-radius: 11px;
+    background: #f5f4ef;
+}
+.mini i {
+    border-radius: 6px;
+    background: #fff;
+}
+.mini i:first-child {
+    grid-row: span 2;
+    background: linear-gradient(var(--g-primary) 0 7px, transparent 7px) 9px 11px / 45% 100% no-repeat #fff;
+}
+.tones .dark .mini {
+    background: #121219;
+}
+.tones .dark .mini i {
+    background-color: #24242f;
+}
+h3 {
+    margin: 20px 0 10px;
+    font-size: 14px;
+    font-weight: 600;
+}
+.accents {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+.accents button {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    border-radius: 50%;
+    color: #fff;
+}
+.plan {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.plan > .g-note {
+    margin-top: -10px;
+}
+.plan label .g-note {
+    display: block;
+    margin-top: 6px;
+}
+.plan .g-btn {
+    align-self: flex-start;
+    margin-top: auto;
+}
+.g-row {
+    width: calc(100% + 20px);
+    margin: 0 -10px;
+    text-align: left;
+}
+.g-row .name,
+.g-row .sub {
+    display: block;
+}
+.switch {
+    position: relative;
+    width: 46px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 14px;
+    background: var(--g-line-2);
+    transition: background 0.18s;
+}
+.switch::after {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #fff;
+    content: '';
+    transition: transform 0.18s;
+}
+[aria-checked='true'] .switch {
+    background: var(--g-primary);
+}
+[aria-checked='true'] .switch::after {
+    transform: translateX(18px);
+}
+.out {
+    margin-top: 14px;
+}
+</style>

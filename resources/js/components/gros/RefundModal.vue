@@ -36,7 +36,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: []; receipt: [] }>();
 
-const { eur, primary, primarySoft, catName, formatDate } = useGros();
+const { eur, catName, formatDate } = useGros();
 
 const tab = ref<'new' | 'pair'>('new');
 
@@ -158,9 +158,9 @@ function tabStyle(v: string) {
         borderRadius: '10px',
         fontSize: '14px',
         fontWeight: 700,
-        color: active ? '#20212e' : '#8a8c9a',
-        background: active ? '#fff' : 'transparent',
-        boxShadow: active ? '0 2px 8px rgba(60,55,40,.08)' : 'none',
+        color: active ? 'var(--g-ink)' : 'var(--g-ink-3)',
+        background: active ? 'var(--g-card)' : 'transparent',
+        boxShadow: active ? 'var(--g-shadow-sm)' : 'none',
     };
 }
 </script>
@@ -168,23 +168,23 @@ function tabStyle(v: string) {
 <template>
     <Modal title="Vrátenie peňazí" @close="emit('close')">
         <!-- Prehľad nákupu -->
-        <div style="padding: 14px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2; margin-bottom: 18px">
-            <div style="font-size: 14.5px; font-weight: 700; color: #20212e">{{ transaction.note || catName(transaction.category_id) }}</div>
-            <div style="font-size: 12px; color: #9a9cab; font-weight: 500; margin-top: 2px">
+        <div style="padding: 14px; border-radius: 14px; background: var(--g-raise); border: 1.5px solid var(--g-line); margin-bottom: 18px">
+            <div style="font-size: 14.5px; font-weight: 600; color: var(--g-ink)">{{ transaction.note || catName(transaction.category_id) }}</div>
+            <div style="font-size: 12px; color: var(--g-ink-3); font-weight: 500; margin-top: 2px">
                 {{ catName(transaction.category_id) }} · {{ formatDate(transaction.date) }}
             </div>
             <div style="display: flex; gap: 18px; margin-top: 11px; flex-wrap: wrap">
                 <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Nákup</div>
-                    <div style="font-size: 15px; font-weight: 800">{{ eur(Number(transaction.amount)) }}</div>
+                    <div style="font-size: 11px; font-weight: 500; color: var(--g-ink-3); text-transform: uppercase">Nákup</div>
+                    <div style="font-size: 15px; font-weight: 600">{{ eur(Number(transaction.amount)) }}</div>
                 </div>
                 <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Vrátené</div>
-                    <div style="font-size: 15px; font-weight: 800; color: #2ba35a">{{ eur(refundedTotal) }}</div>
+                    <div style="font-size: 11px; font-weight: 500; color: var(--g-ink-3); text-transform: uppercase">Vrátené</div>
+                    <div style="font-size: 15px; font-weight: 600; color: var(--g-good)">{{ eur(refundedTotal) }}</div>
                 </div>
                 <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Reálne minuté</div>
-                    <div style="font-size: 15px; font-weight: 800" :style="{ color: primary }">
+                    <div style="font-size: 11px; font-weight: 500; color: var(--g-ink-3); text-transform: uppercase">Reálne minuté</div>
+                    <div style="font-size: 15px; font-weight: 600" :style="{ color: 'var(--g-accent)' }">
                         {{ eur(Number(transaction.amount) - refundedTotal) }}
                     </div>
                 </div>
@@ -203,18 +203,26 @@ function tabStyle(v: string) {
                     gap: 10px;
                     padding: 10px 12px;
                     border-radius: 12px;
-                    background: #eefaf1;
+                    background: var(--g-good-bg);
                     margin-bottom: 7px;
                 "
             >
                 <div style="flex: 1; min-width: 0">
-                    <div style="font-size: 13.5px; font-weight: 700; color: #20212e">{{ r.note || 'Vrátenie' }}</div>
-                    <div style="font-size: 11.5px; color: #7a8b7f; font-weight: 600">{{ formatDate(r.date) }}</div>
+                    <div style="font-size: 13.5px; font-weight: 600; color: var(--g-ink)">{{ r.note || 'Vrátenie' }}</div>
+                    <div style="font-size: 11.5px; color: var(--g-ink-3); font-weight: 500">{{ formatDate(r.date) }}</div>
                 </div>
-                <div style="font-size: 14px; font-weight: 800; color: #2ba35a; white-space: nowrap">+ {{ eur(Number(r.amount)) }}</div>
+                <div style="font-size: 14px; font-weight: 600; color: var(--g-good); white-space: nowrap">+ {{ eur(Number(r.amount)) }}</div>
                 <button
                     type="button"
-                    style="padding: 6px 10px; border-radius: 9px; background: #fff; color: #61637a; font-size: 12px; font-weight: 700; flex-shrink: 0"
+                    style="
+                        padding: 6px 10px;
+                        border-radius: 9px;
+                        background: var(--g-card);
+                        color: var(--g-ink-2);
+                        font-size: 12px;
+                        font-weight: 600;
+                        flex-shrink: 0;
+                    "
                     title="Rozpárovať — ostane z toho bežný príjem"
                     @click="unpair(r)"
                 >
@@ -225,7 +233,15 @@ function tabStyle(v: string) {
                     :href="`/receipts/${r.receipt.id}/file`"
                     target="_blank"
                     rel="noopener"
-                    style="padding: 6px 10px; border-radius: 9px; background: #fff; color: #2a6ebd; font-size: 12px; font-weight: 700; flex-shrink: 0"
+                    style="
+                        padding: 6px 10px;
+                        border-radius: 9px;
+                        background: var(--g-card);
+                        color: var(--g-info);
+                        font-size: 12px;
+                        font-weight: 600;
+                        flex-shrink: 0;
+                    "
                     :title="r.receipt.is_image ? 'Otvoriť fotku dobropisu' : 'Otvoriť dobropis (PDF)'"
                 >
                     Dobropis
@@ -237,10 +253,10 @@ function tabStyle(v: string) {
                         width: 26px;
                         height: 26px;
                         border-radius: 9px;
-                        background: #fff;
-                        color: #9a9cab;
+                        background: var(--g-card);
+                        color: var(--g-ink-3);
                         font-size: 13px;
-                        font-weight: 800;
+                        font-weight: 600;
                         flex-shrink: 0;
                     "
                     title="Odstrániť dobropis"
@@ -251,7 +267,15 @@ function tabStyle(v: string) {
                 <button
                     v-else
                     type="button"
-                    style="padding: 6px 10px; border-radius: 9px; background: #fff; color: #61637a; font-size: 12px; font-weight: 700; flex-shrink: 0"
+                    style="
+                        padding: 6px 10px;
+                        border-radius: 9px;
+                        background: var(--g-card);
+                        color: var(--g-ink-2);
+                        font-size: 12px;
+                        font-weight: 600;
+                        flex-shrink: 0;
+                    "
                     :style="{ opacity: noteBusy ? 0.6 : 1 }"
                     :disabled="noteBusy"
                     title="Priložiť dobropis alebo iný doklad o vrátení (PDF alebo fotka)"
@@ -267,7 +291,7 @@ function tabStyle(v: string) {
                 style="display: none"
                 @change="onNoteFile"
             />
-            <div v-if="noteError" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 2px">{{ noteError }}</div>
+            <div v-if="noteError" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-top: 2px">{{ noteError }}</div>
         </div>
 
         <!-- Ktoré položky dokladu sa vrátili -->
@@ -275,8 +299,8 @@ function tabStyle(v: string) {
             v-if="unmarked > 0.011"
             style="padding: 12px 14px; border-radius: 12px; margin-bottom: 18px; font-size: 12.5px; font-weight: 600; line-height: 1.5"
             :style="{
-                background: suggestion && !suggestion.ambiguous ? '#eefaf1' : '#eef6ff',
-                color: suggestion && !suggestion.ambiguous ? '#1f7a43' : '#2a6ebd',
+                background: suggestion && !suggestion.ambiguous ? 'var(--g-good-bg)' : 'var(--g-info-bg)',
+                color: suggestion && !suggestion.ambiguous ? 'var(--g-good)' : 'var(--g-info)',
             }"
         >
             <template v-if="suggestion && !suggestion.ambiguous">
@@ -293,7 +317,7 @@ function tabStyle(v: string) {
                 <button
                     v-if="suggestion && !suggestion.ambiguous"
                     type="button"
-                    style="padding: 8px 12px; border-radius: 10px; background: #2ba35a; color: #fff; font-size: 12.5px; font-weight: 800"
+                    style="padding: 8px 12px; border-radius: 10px; background: var(--g-good-fill); color: #fff; font-size: 12.5px; font-weight: 600"
                     :style="{ opacity: marking ? 0.7 : 1 }"
                     :disabled="marking"
                     @click="applySuggestion"
@@ -302,7 +326,14 @@ function tabStyle(v: string) {
                 </button>
                 <button
                     type="button"
-                    style="padding: 8px 12px; border-radius: 10px; background: #fff; color: #61637a; font-size: 12.5px; font-weight: 800"
+                    style="
+                        padding: 8px 12px;
+                        border-radius: 10px;
+                        background: var(--g-card);
+                        color: var(--g-ink-2);
+                        font-size: 12.5px;
+                        font-weight: 600;
+                    "
                     @click="emit('receipt')"
                 >
                     {{ suggestion && !suggestion.ambiguous ? 'Vybrať ručne' : 'Otvoriť doklad' }}
@@ -311,7 +342,7 @@ function tabStyle(v: string) {
         </div>
 
         <template v-if="remaining > 0">
-            <div style="display: flex; gap: 6px; background: #f1efe8; padding: 4px; border-radius: 13px; margin-bottom: 18px">
+            <div style="display: flex; gap: 6px; background: var(--g-track); padding: 4px; border-radius: 13px; margin-bottom: 18px">
                 <button type="button" :style="tabStyle('new')" @click="tab = 'new'">Nové vrátenie</button>
                 <button type="button" :style="tabStyle('pair')" @click="tab = 'pair'">Spárovať príjem</button>
             </div>
@@ -321,24 +352,24 @@ function tabStyle(v: string) {
                 <label class="gros-label">Vrátená suma</label>
                 <div class="gros-amount-wrap" style="margin-bottom: 8px">
                     <input ref="amountInput" v-model="form.amount" type="text" inputmode="decimal" placeholder="0,00" class="gros-amount" />
-                    <span class="font-display" style="font-weight: 800; font-size: 22px; color: #b8b6ac">€</span>
+                    <span class="font-display" style="font-weight: 700; font-size: 22px; color: var(--g-ink-4)">€</span>
                 </div>
                 <button
                     type="button"
                     style="
                         padding: 7px 11px;
                         border-radius: 10px;
-                        background: #f1efe8;
-                        color: #61637a;
+                        background: var(--g-track);
+                        color: var(--g-ink-2);
                         font-size: 12.5px;
-                        font-weight: 700;
+                        font-weight: 600;
                         margin-bottom: 18px;
                     "
                     @click="fillRemaining"
                 >
                     Celá zvyšná suma · {{ eur(remaining) }}
                 </button>
-                <div v-if="form.errors.amount" style="color: #e8544e; font-size: 12px; font-weight: 600; margin: -12px 0 14px">
+                <div v-if="form.errors.amount" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin: -12px 0 14px">
                     {{ form.errors.amount }}
                 </div>
 
@@ -367,11 +398,11 @@ function tabStyle(v: string) {
                     style="
                         margin-bottom: 14px;
                         padding: 12px 14px;
-                        background: #eef6ff;
+                        background: var(--g-info-bg);
                         border-radius: 12px;
                         font-size: 12.5px;
                         font-weight: 600;
-                        color: #2a6ebd;
+                        color: var(--g-info);
                         line-height: 1.5;
                     "
                 >
@@ -379,7 +410,10 @@ function tabStyle(v: string) {
                     zníži tento výdavok.
                 </div>
 
-                <div v-if="!pairable.length" style="padding: 26px 14px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 13.5px">
+                <div
+                    v-if="!pairable.length"
+                    style="padding: 26px 14px; text-align: center; color: var(--g-ink-4); font-weight: 500; font-size: 13.5px"
+                >
                     Žiadny nespárovaný príjem do {{ eur(remaining) }}
                 </div>
                 <button
@@ -394,44 +428,39 @@ function tabStyle(v: string) {
                         text-align: left;
                         padding: 11px 12px;
                         border-radius: 12px;
-                        background: #faf9f5;
-                        border: 1.5px solid #eceae2;
+                        background: var(--g-raise);
+                        border: 1.5px solid var(--g-line);
                         margin-bottom: 7px;
                     "
                     @click="pair(c)"
                 >
                     <div style="flex: 1; min-width: 0">
-                        <div style="font-size: 13.5px; font-weight: 700; color: #20212e">{{ c.note || catName(c.category_id) }}</div>
-                        <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">{{ formatDate(c.date) }}</div>
+                        <div style="font-size: 13.5px; font-weight: 600; color: var(--g-ink)">{{ c.note || catName(c.category_id) }}</div>
+                        <div style="font-size: 11.5px; color: var(--g-ink-3); font-weight: 500">{{ formatDate(c.date) }}</div>
                     </div>
-                    <div style="font-size: 14px; font-weight: 800; color: #2ba35a; white-space: nowrap">+ {{ eur(Number(c.amount)) }}</div>
+                    <div style="font-size: 14px; font-weight: 600; color: var(--g-good); white-space: nowrap">+ {{ eur(Number(c.amount)) }}</div>
                 </button>
             </template>
         </template>
 
         <div
             v-else
-            style="padding: 14px; border-radius: 12px; background: #eefaf1; color: #2ba35a; font-size: 13px; font-weight: 700; margin-bottom: 18px"
+            style="
+                padding: 14px;
+                border-radius: 12px;
+                background: var(--g-good-bg);
+                color: var(--g-good);
+                font-size: 13px;
+                font-weight: 600;
+                margin-bottom: 18px;
+            "
         >
             Celý nákup je vrátený — v analýzach ťa nestál nič.
         </div>
 
-        <div style="display: flex; gap: 10px">
-            <button
-                type="button"
-                style="flex: 1; font-weight: 800; font-size: 14px; padding: 15px 10px; border-radius: 14px; background: #f1efe8; color: #61637a"
-                @click="emit('close')"
-            >
-                Zavrieť
-            </button>
-            <button
-                v-if="remaining > 0 && tab === 'new'"
-                type="button"
-                style="flex: 1; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-                :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}`, opacity: form.processing ? 0.7 : 1 }"
-                :disabled="form.processing"
-                @click="submit"
-            >
+        <div class="gros-actions">
+            <button type="button" class="gros-submit alt" @click="emit('close')">Zavrieť</button>
+            <button v-if="remaining > 0 && tab === 'new'" type="button" class="gros-submit" :disabled="form.processing" @click="submit">
                 Zaznamenať vrátenie
             </button>
         </div>

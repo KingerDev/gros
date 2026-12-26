@@ -32,7 +32,7 @@ class AnalyticsController extends Controller
             'periodSummary' => $analytics->summary($user, $period),
             'expenseByCategory' => $analytics->byCategory($user, $period, 'expense'),
             'incomeByCategory' => $analytics->byCategory($user, $period, 'income'),
-            'monthlySeries' => $analytics->monthlySeries($user, 24),
+            'monthlySeries' => $analytics->monthlyTotals($user, $period, 24),
             'topMerchants' => $analytics->topMerchants($user, $period, 12),
             'events' => $events->inPeriod($user, $period),
             'insights' => $analytics->insights($user, $period),

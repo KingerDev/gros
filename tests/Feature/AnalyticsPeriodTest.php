@@ -227,4 +227,29 @@ class AnalyticsPeriodTest extends TestCase
                 ->has('transactions', 1)
             );
     }
+
+    /** Vklad do portfólia nie je výdavok nikde na stránke, nielen v hornom súčte. */
+    public function test_portfolio_deposits_are_left_out_everywhere_in_analytics(): void
+    {
+        CarbonImmutable::setTestNow('2026-06-20 10:00');
+        $etf = Category::create(['user_id' => $this->user->id, 'name' => 'ETF', 'type' => 'expense', 'color' => '#0f0', 'icon' => 'x', 'position' => 9, 'is_savings' => true]);
+        $this->txn(['type' => 'income', 'amount' => 2000, 'category_id' => null, 'date' => '2026-05-03']);
+        $this->txn(['amount' => 300, 'note' => 'Slovnaft', 'date' => '2026-05-10']);
+        $this->txn(['amount' => 900, 'note' => 'XTB', 'category_id' => $etf->id, 'date' => '2026-05-12']);
+        $may = $this->month('2026-05');
+
+        $this->assertSame(300.0, $this->analytics->summary($this->user, $may)['expense']);
+        $this->assertSame(['Slovnaft'], $this->analytics->topMerchants($this->user, $may)->pluck('merchant')->all());
+
+        $column = $this->analytics->monthlyTotals($this->user, $may, 6)->firstWhere('ym', '2026-05');
+        $this->assertSame([2000.0, 300.0, 1700.0], [$column['income'], $column['expense'], $column['net']]);
+
+        $report = json_encode($this->analytics->periodReport($this->user, $may), JSON_UNESCAPED_UNICODE);
+        $insights = json_encode($this->analytics->insights($this->user, $may), JSON_UNESCAPED_UNICODE);
+        foreach ([$report, $insights] as $text) {
+            $this->assertStringNotContainsString('XTB', $text);
+            $this->assertStringNotContainsString('ETF', $text);
+        }
+        CarbonImmutable::setTestNow();
+    }
 }

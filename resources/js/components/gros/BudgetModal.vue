@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { useForm } from '@inertiajs/vue3';
@@ -26,7 +27,7 @@ interface BudgetTxn {
 const props = defineProps<{ budget?: BudgetEdit | null }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { categoryTree, primary, primarySoft, eur, catColor, catName, catGlyph, hexToRgba, formatDate, budgetName } = useGros();
+const { categoryTree, eur, catColor, catName, catGlyph, hexToRgba, formatDate, budgetName, inkOf, tintOf } = useGros();
 const editing = computed(() => !!props.budget);
 
 const txns = ref<BudgetTxn[]>([]);
@@ -92,9 +93,9 @@ function chipStyle(on: boolean, color: string, implied = false) {
         borderRadius: '10px',
         fontSize: '12.5px',
         fontWeight: 700,
-        border: '1.5px solid ' + (on || implied ? color : '#e6e4dc'),
-        background: on ? hexToRgba(color, 0.14) : implied ? hexToRgba(color, 0.06) : '#fff',
-        color: on || implied ? '#20212e' : '#6a6c7a',
+        border: '1.5px solid ' + (on || implied ? color : 'var(--g-ink-4)'),
+        background: on ? hexToRgba(color, 0.14) : implied ? hexToRgba(color, 0.06) : 'var(--g-card)',
+        color: on || implied ? 'var(--g-ink)' : 'var(--g-ink-2)',
         opacity: implied ? 0.6 : 1,
     };
 }
@@ -107,9 +108,9 @@ function segStyle(v: string) {
         borderRadius: '10px',
         fontSize: '14px',
         fontWeight: 700,
-        color: active ? '#20212e' : '#8a8c9a',
-        background: active ? '#fff' : 'transparent',
-        boxShadow: active ? '0 2px 8px rgba(60,55,40,.08)' : 'none',
+        color: active ? 'var(--g-ink)' : 'var(--g-ink-3)',
+        background: active ? 'var(--g-card)' : 'transparent',
+        boxShadow: active ? 'var(--g-shadow-sm)' : 'none',
     };
 }
 
@@ -134,10 +135,10 @@ function destroy() {
         <div style="margin-bottom: 16px">
             <label class="gros-label">Kategórie</label>
             <input v-model="search" type="text" placeholder="Hľadať kategóriu…" class="gros-input" style="margin-bottom: 8px" />
-            <div style="max-height: 250px; overflow-y: auto; border: 1px solid #eceae2; border-radius: 13px; padding: 10px 12px">
+            <div style="max-height: 250px; overflow-y: auto; border: 1px solid var(--g-line); border-radius: 13px; padding: 10px 12px">
                 <div v-for="g in visibleGroups" :key="g.id" style="padding: 6px 0">
                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px">
-                        <span style="font-size: 12px; font-weight: 800; color: #8a8c9a">{{ (g.icon ? g.icon + ' ' : '') + g.name }}</span>
+                        <span style="font-size: 12px; font-weight: 600; color: var(--g-ink-3)">{{ (g.icon ? g.icon + ' ' : '') + g.name }}</span>
                     </div>
                     <div style="display: flex; flex-wrap: wrap; gap: 6px">
                         <button
@@ -164,82 +165,54 @@ function destroy() {
                         </button>
                     </div>
                 </div>
-                <div v-if="!visibleGroups.length" style="color: #b0b2bd; font-weight: 600; font-size: 13px; padding: 6px 0">Nič sa nenašlo.</div>
+                <div v-if="!visibleGroups.length" style="color: var(--g-ink-4); font-weight: 500; font-size: 13px; padding: 6px 0">
+                    Nič sa nenašlo.
+                </div>
             </div>
-            <div style="font-size: 11.5px; color: #b0b2bd; font-weight: 600; margin-top: 6px">
+            <div style="font-size: 11.5px; color: var(--g-ink-4); font-weight: 500; margin-top: 6px">
                 Vyber jednu alebo viac kategórií — rozpočet sčíta výdavky zo všetkých. Celá skupina zahŕňa aj podkategórie.
             </div>
-            <div v-if="form.errors.category_ids" style="font-size: 12px; color: #e8544e; font-weight: 600; margin-top: 4px">
+            <div v-if="form.errors.category_ids" style="font-size: 12px; color: var(--g-bad); font-weight: 600; margin-top: 4px">
                 Vyber aspoň jednu kategóriu.
             </div>
         </div>
         <div v-if="form.category_ids.length > 1" style="margin-bottom: 16px">
-            <label class="gros-label">Názov rozpočtu <span style="color: #b0b2bd; font-weight: 600">(nepovinné)</span></label>
+            <label class="gros-label">Názov rozpočtu <span style="color: var(--g-ink-4); font-weight: 500">(nepovinné)</span></label>
             <input v-model="form.name" type="text" maxlength="60" :placeholder="namePlaceholder" class="gros-input" />
         </div>
         <label class="gros-label">Limit</label>
         <div class="gros-amount-wrap" style="margin-bottom: 16px">
             <input v-model="form.limit_amount" type="text" inputmode="decimal" placeholder="0,00" class="gros-amount" />
-            <span class="font-display" style="font-weight: 800; font-size: 22px; color: #b8b6ac">€</span>
+            <span class="font-display" style="font-weight: 700; font-size: 22px; color: var(--g-ink-4)">€</span>
         </div>
         <label class="gros-label">Obdobie</label>
-        <div style="display: flex; gap: 8px; background: #f1efe8; padding: 4px; border-radius: 13px; margin-bottom: 24px">
+        <div style="display: flex; gap: 8px; background: var(--g-track); padding: 4px; border-radius: 13px; margin-bottom: 24px">
             <button type="button" :style="segStyle('week')" @click="form.period = 'week'">Týždeň</button>
             <button type="button" :style="segStyle('month')" @click="form.period = 'month'">Mesiac</button>
             <button type="button" :style="segStyle('year')" @click="form.period = 'year'">Rok</button>
         </div>
-        <div style="display: flex; gap: 10px">
-            <button
-                v-if="editing"
-                type="button"
-                style="
-                    flex-shrink: 0;
-                    background: #fdeaea;
-                    color: #e8544e;
-                    font-weight: 800;
-                    font-size: 15px;
-                    padding: 15px 18px;
-                    border-radius: 14px;
-                "
-                @click="destroy"
-            >
-                <svg
-                    width="17"
-                    height="17"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                >
-                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-                </svg>
-            </button>
-            <button
-                type="button"
-                style="flex: 1; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-                :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}`, opacity: form.processing ? 0.7 : 1 }"
-                :disabled="form.processing"
-                @click="submit"
-            >
+        <div class="gros-actions">
+            <ConfirmDelete v-if="editing" big question="Zmazať rozpočet?" @confirm="destroy" />
+            <button type="button" class="gros-submit" :disabled="form.processing" @click="submit">
                 {{ editing ? 'Uložiť zmeny' : 'Pridať rozpočet' }}
             </button>
         </div>
 
         <!-- Transakcie, z ktorých sa skladá vyčerpaná suma -->
         <template v-if="editing">
-            <div style="height: 1px; background: #f1efe8; margin: 22px 0 16px"></div>
+            <div style="height: 1px; background: var(--g-track); margin: 22px 0 16px"></div>
             <div style="display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px">
-                <div style="font-size: 13px; font-weight: 700; color: #6a6c7a">
+                <div style="font-size: 13px; font-weight: 600; color: var(--g-ink-2)">
                     Vyčerpané — {{ periodLabels[budget!.period] }}
-                    <span v-if="txns.length" style="color: #b0b2bd; font-weight: 600">({{ txns.length }})</span>
+                    <span v-if="txns.length" style="color: var(--g-ink-4); font-weight: 500">({{ txns.length }})</span>
                 </div>
-                <div class="font-display" style="font-weight: 800; font-size: 15px">{{ eur(txnsTotal) }}</div>
+                <div class="font-display" style="font-weight: 700; font-size: 15px">{{ eur(txnsTotal) }}</div>
             </div>
 
-            <div v-if="txnsLoading" style="padding: 18px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 13px">Načítavam…</div>
-            <div v-else-if="!txns.length" style="color: #b0b2bd; font-weight: 600; font-size: 13px; padding: 8px 0">
+            <div v-if="txnsLoading" style="padding: 18px; text-align: center; color: var(--g-ink-4); font-weight: 500; font-size: 13px">
+                Načítavam…
+            </div>
+            <div v-else-if="!txns.length" style="color: var(--g-ink-4); font-weight: 500; font-size: 13px; padding: 8px 0">
                 Za toto obdobie zatiaľ žiadne výdavky.
             </div>
             <div v-else style="display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto">
@@ -255,19 +228,19 @@ function destroy() {
                             font-size: 13px;
                             flex-shrink: 0;
                         "
-                        :style="{ background: hexToRgba(catColor(t.category_id), 0.14), color: catColor(t.category_id) }"
+                        :style="{ background: tintOf(catColor(t.category_id)), color: inkOf(catColor(t.category_id)) }"
                         >{{ catGlyph(t.category_id) }}</span
                     >
                     <div style="flex: 1; min-width: 0">
-                        <div style="font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                        <div style="font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
                             {{ t.note || catName(t.category_id) }}
                         </div>
-                        <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">
+                        <div style="font-size: 11.5px; color: var(--g-ink-3); font-weight: 500">
                             {{ formatDate(t.date) }}
                             <span v-if="t.refunded > 0"> · vrátené {{ eur(t.refunded) }}</span>
                         </div>
                     </div>
-                    <div class="font-display" style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(t.amount) }}</div>
+                    <div class="font-display" style="font-size: 13.5px; font-weight: 700; white-space: nowrap">{{ eur(t.amount) }}</div>
                 </div>
             </div>
         </template>

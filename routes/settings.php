@@ -4,7 +4,6 @@ use App\Http\Controllers\Settings\PasswordController;
 use App\Http\Controllers\Settings\PreferenceController;
 use App\Http\Controllers\Settings\ProfileController;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
 
 Route::middleware('auth')->group(function () {
     Route::redirect('settings', 'settings/profile');
@@ -20,7 +19,6 @@ Route::middleware('auth')->group(function () {
     Route::put('settings/preferences', [PreferenceController::class, 'update'])->name('preferences.update');
     Route::put('settings/plan', [PreferenceController::class, 'updatePlan'])->name('preferences.plan');
 
-    Route::get('settings/appearance', function () {
-        return Inertia::render('settings/Appearance');
-    })->name('appearance');
+    // vzhľad je súčasťou predvolieb
+    Route::redirect('settings/appearance', '/settings/preferences')->name('appearance');
 });

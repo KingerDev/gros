@@ -40,7 +40,8 @@ class Period
                 'to' => $request->query('to'),
             ]);
             // neplatné parametre sa ignorujú — do session sa nedostanú (inak by stránky padali, kým sa nezmenia)
-            if ($data !== null) {
+            // hľadanie v celej histórii je jednorazové, ostatným stránkam obdobie nemení
+            if ($data !== null && ! $request->filled('q')) {
                 $request->session()->put('gros_period', $data);
             }
         }

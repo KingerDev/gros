@@ -1,36 +1,22 @@
 <script setup lang="ts">
-import TextLink from '@/components/TextLink.vue';
-import { Button } from '@/components/ui/button';
 import AuthLayout from '@/layouts/AuthLayout.vue';
-import { Head, useForm } from '@inertiajs/vue3';
-import { LoaderCircle } from 'lucide-vue-next';
+import { Link, useForm } from '@inertiajs/vue3';
 
-defineProps<{
-    status?: string;
-}>();
+defineProps<{ status?: string }>();
 
 const form = useForm({});
-
-const submit = () => {
-    form.post(route('verification.send'));
-};
+const submit = () => form.post(route('verification.send'));
 </script>
 
 <template>
-    <AuthLayout title="Verify email" description="Please verify your email address by clicking on the link we just emailed to you.">
-        <Head title="Email verification" />
-
-        <div v-if="status === 'verification-link-sent'" class="mb-4 text-center text-sm font-medium text-green-600">
-            A new verification link has been sent to the email address you provided during registration.
-        </div>
-
-        <form @submit.prevent="submit" class="space-y-6 text-center">
-            <Button :disabled="form.processing" variant="secondary">
-                <LoaderCircle v-if="form.processing" class="h-4 w-4 animate-spin" />
-                Resend verification email
-            </Button>
-
-            <TextLink :href="route('logout')" method="post" as="button" class="mx-auto block text-sm"> Log out </TextLink>
+    <AuthLayout
+        title="Over si e-mail"
+        description="Poslali sme ti odkaz, stačí naň kliknúť."
+        :status="status === 'verification-link-sent' ? 'Nový odkaz je na ceste.' : undefined"
+    >
+        <form @submit.prevent="submit">
+            <button type="submit" class="g-btn primary" :disabled="form.processing">Poslať odkaz znova</button>
         </form>
+        <template #footer><Link :href="route('logout')" method="post" as="button" class="g-textlink">Odhlásiť sa</Link></template>
     </AuthLayout>
 </template>

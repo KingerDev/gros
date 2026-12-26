@@ -66,6 +66,16 @@ export function hexToRgba(hex: string, a: number): string {
     return `rgba(${r},${g},${b},${a})`;
 }
 
+/** Farba kategórie, účtu… ako text — v tmavom vzhľade zosvetlená, nech sa dá čítať. */
+export function inkOf(color: string): string {
+    return `color-mix(in oklab, ${color} var(--g-mix), var(--g-ink))`;
+}
+
+/** Jemný podklad v tej istej farbe (ikona, štítok). */
+export function tintOf(color: string): string {
+    return `color-mix(in srgb, ${color} var(--g-tint), transparent)`;
+}
+
 /** 135° gradient z farby → jej posun. */
 export function gradient(hex: string): string {
     return `linear-gradient(135deg,${hex},${shift(hex)})`;

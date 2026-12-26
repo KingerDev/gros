@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { suggestReturn } from '@/lib/returnSuggestion';
@@ -50,7 +51,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { eur, eurS, num, primary, primarySoft, catName, formatDate } = useGros();
+const { eur, eurS, num, catName, formatDate } = useGros();
 
 const receipt = computed(() => props.transaction.receipt ?? null);
 const items = computed(() => receipt.value?.items ?? []);
@@ -147,424 +148,288 @@ const working = computed(() => form.processing || busy.value);
 </script>
 
 <template>
-    <Modal title="Bloček" @close="emit('close')">
-        <input ref="fileInput" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" style="display: none" @change="onFile" />
+    <Modal title="Bloček" wide @close="emit('close')">
+        <input ref="fileInput" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" hidden @change="onFile" />
 
-        <!-- Transakcia, ku ktorej bloček patrí -->
-        <div style="padding: 14px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2; margin-bottom: 16px">
-            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px">
-                <div style="font-size: 14.5px; font-weight: 700; color: #20212e">{{ transaction.note || catName(transaction.category_id) }}</div>
-                <div style="font-size: 15px; font-weight: 800; white-space: nowrap">{{ eur(Number(transaction.amount)) }}</div>
-            </div>
-            <div style="font-size: 12px; color: #9a9cab; font-weight: 500; margin-top: 2px">
-                {{ catName(transaction.category_id) }} · {{ formatDate(transaction.date) }}
-            </div>
+        <div class="g-tile txn">
+            <span>
+                <b>{{ transaction.note || catName(transaction.category_id) }}</b>
+                <small>{{ catName(transaction.category_id) }}, {{ formatDate(transaction.date) }}</small>
+            </span>
+            <b>{{ eur(Number(transaction.amount)) }}</b>
         </div>
 
-        <div
-            v-if="form.errors.file"
-            style="
-                padding: 12px 14px;
-                border-radius: 12px;
-                background: #fdeeed;
-                color: #c0392b;
-                font-size: 13px;
-                font-weight: 600;
-                margin-bottom: 14px;
-            "
-        >
-            {{ form.errors.file }}
-        </div>
+        <p v-if="form.errors.file" class="msg bad">{{ form.errors.file }}</p>
 
-        <div v-if="working" style="padding: 26px 14px; text-align: center; color: #61637a; font-weight: 700; font-size: 14px">
-            Čítam bloček… môže to trvať pár sekúnd.
-        </div>
+        <p v-if="working" class="g-note wait">Čítam bloček, môže to trvať pár sekúnd…</p>
 
-        <!-- Bez bločku -->
         <template v-else-if="!receipt">
-            <div
-                style="
-                    padding: 12px 14px;
-                    background: #eef6ff;
-                    border-radius: 12px;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    color: #2a6ebd;
-                    line-height: 1.5;
-                    margin-bottom: 16px;
-                "
-            >
-                Nahraj bloček alebo faktúru ako PDF (napr. export z appky eBločky) alebo ako fotku. Vyčítajú sa z neho položky nákupu a uvidíš ich v
-                prehľade Položky.
-            </div>
-            <button
-                type="button"
-                style="width: 100%; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px; margin-bottom: 10px"
-                :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}` }"
-                @click="pick"
-            >
-                Vybrať PDF alebo fotku
-            </button>
+            <p class="text">
+                Nahraj bloček alebo faktúru ako PDF (napríklad z appky eBločky) alebo ako fotku. Prečítajú sa z neho položky a uvidíš ich aj na
+                stránke Položky.
+            </p>
+            <button type="button" class="gros-submit" @click="pick">Vybrať PDF alebo fotku</button>
         </template>
 
-        <!-- Čítanie zlyhalo -->
         <template v-else-if="receipt.status === 'failed'">
-            <div
-                style="
-                    padding: 12px 14px;
-                    border-radius: 12px;
-                    background: #fdeeed;
-                    color: #c0392b;
-                    font-size: 13px;
-                    font-weight: 600;
-                    margin-bottom: 14px;
-                    line-height: 1.5;
-                "
-            >
-                {{ receipt.error || 'Bloček sa nepodarilo prečítať.' }}
-            </div>
-            <div style="display: flex; gap: 10px; margin-bottom: 10px">
-                <button
-                    type="button"
-                    style="flex: 1; color: #fff; font-weight: 800; font-size: 14px; padding: 14px 10px; border-radius: 14px"
-                    :style="{ background: primary }"
-                    @click="reprocess"
-                >
-                    Skúsiť znova
-                </button>
-                <button
-                    type="button"
-                    style="flex: 1; font-weight: 800; font-size: 14px; padding: 14px 10px; border-radius: 14px; background: #f1efe8; color: #61637a"
-                    @click="pick"
-                >
-                    Nahrať iný súbor
-                </button>
+            <p class="msg bad">{{ receipt.error || 'Bloček sa nepodarilo prečítať.' }}</p>
+            <div class="tools">
+                <button type="button" class="g-btn primary" @click="reprocess">Skúsiť znova</button>
+                <button type="button" class="g-btn" @click="pick">Nahrať iný súbor</button>
+                <ConfirmDelete label="Odstrániť bloček" question="Odstrániť?" @confirm="remove" />
             </div>
         </template>
 
-        <!-- Prečítaný bloček -->
         <template v-else>
-            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px">
-                <div style="font-size: 15px; font-weight: 800; color: #20212e">{{ receipt.merchant || 'Doklad' }}</div>
-                <div style="font-size: 15px; font-weight: 800; white-space: nowrap">
-                    {{ receipt.total != null ? eur(Number(receipt.total)) : '—' }}
-                </div>
+            <div class="g-head" style="margin-top: 20px">
+                <h2>{{ receipt.merchant || 'Doklad' }}</h2>
+                <b class="total">{{ receipt.total != null ? eur(Number(receipt.total)) : '—' }}</b>
             </div>
-            <div style="font-size: 12px; color: #9a9cab; font-weight: 500; margin-bottom: 12px">
+            <p class="g-note">
                 <template v-if="receipt.issued_at"
-                    >{{ formatDate(receipt.issued_at.slice(0, 10)) }} · {{ receipt.issued_at.slice(11, 16) }} ·
+                    >{{ formatDate(receipt.issued_at.slice(0, 10)) }} o {{ receipt.issued_at.slice(11, 16) }},
                 </template>
-                {{ items.length }} {{ items.length === 1 ? 'riadok' : items.length < 5 ? 'riadky' : 'riadkov' }}
-            </div>
+                {{ items.length }} {{ items.length === 1 ? 'riadok' : items.length > 1 && items.length < 5 ? 'riadky' : 'riadkov' }}
+            </p>
 
-            <div
-                v-if="receipt.status === 'mismatch'"
-                style="
-                    padding: 11px 13px;
-                    border-radius: 12px;
-                    background: #fdf4e3;
-                    color: #a06a1e;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    margin-bottom: 12px;
-                    line-height: 1.5;
-                "
-            >
-                Súčet položiek ({{ eur(itemsSum) }}) nesedí so sumou dokladu. Položky skontroluj oproti dokladu alebo ho skús prečítať znova.
-            </div>
-            <div
-                v-else-if="amountDiffers"
-                style="
-                    padding: 11px 13px;
-                    border-radius: 12px;
-                    background: #fdf4e3;
-                    color: #a06a1e;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    margin-bottom: 12px;
-                    line-height: 1.5;
-                "
-            >
+            <p v-if="receipt.status === 'mismatch'" class="msg warn">
+                Súčet položiek ({{ eur(itemsSum) }}) nesedí so sumou dokladu. Skontroluj ich oproti dokladu alebo ho nechaj prečítať znova.
+            </p>
+            <p v-else-if="amountDiffers" class="msg warn">
                 Na bločku je {{ eur(Number(receipt.total)) }}, transakcia má {{ eur(Number(transaction.amount)) }}.
-            </div>
+            </p>
 
-            <!-- Vrátenie na transakcii vs. položky označené ako vrátené -->
-            <div
-                v-if="refunded > 0 && returnedSum < 0.005"
-                style="
-                    padding: 11px 13px;
-                    border-radius: 12px;
-                    background: #eef6ff;
-                    color: #2a6ebd;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    margin-bottom: 12px;
-                    line-height: 1.5;
-                "
-            >
-                Z nákupu sa vrátilo {{ eur(refunded) }} — označ, ktoré položky si vrátil, nech sa nerátajú v prehľade Položky.
-                <div v-if="suggestion" style="margin-top: 8px">
-                    Sedí to na: <strong>{{ suggestion.picks.map((p) => `${p.units}× ${p.name}`).join(', ') }}</strong>
-                    <button
-                        type="button"
-                        style="
-                            margin-left: 8px;
-                            padding: 6px 11px;
-                            border-radius: 9px;
-                            background: #2a6ebd;
-                            color: #fff;
-                            font-size: 12px;
-                            font-weight: 800;
-                        "
-                        @click="applySuggestion"
-                    >
-                        Označiť
-                    </button>
-                </div>
+            <div v-if="refunded > 0 && returnedSum < 0.005" class="msg info">
+                Z nákupu sa vrátilo {{ eur(refunded) }}. Označ, ktoré položky to boli, nech sa nerátajú v Položkách.
+                <p v-if="suggestion" class="hint">
+                    <span>
+                        Sedí to na <b>{{ suggestion.picks.map((p) => `${p.units}× ${p.name}`).join(', ') }}</b>
+                    </span>
+                    <button type="button" class="g-btn" @click="applySuggestion">Označiť</button>
+                </p>
             </div>
-            <div
-                v-else-if="returnedSum >= 0.005 && Math.abs(returnDiff) > 0.011"
-                style="
-                    padding: 11px 13px;
-                    border-radius: 12px;
-                    background: #fdf4e3;
-                    color: #a06a1e;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    margin-bottom: 12px;
-                    line-height: 1.5;
-                "
-            >
+            <p v-else-if="returnedSum >= 0.005 && Math.abs(returnDiff) > 0.011" class="msg warn">
                 Vrátené položky sú za {{ eur(returnedSum) }}, na transakcii je vrátených {{ eur(refunded) }}.
-            </div>
+            </p>
 
-            <div
-                v-for="i in items"
-                :key="i.id"
-                style="padding: 10px 12px; border-radius: 12px; background: #faf9f5; border: 1.5px solid #eceae2; margin-bottom: 7px"
-                :style="{ opacity: i.kind === 'item' ? 1 : 0.75 }"
-            >
-                <div style="display: flex; align-items: center; gap: 10px">
-                    <input
-                        :value="i.name"
-                        type="text"
-                        maxlength="191"
-                        style="
-                            flex: 1;
-                            min-width: 0;
-                            font-size: 13.5px;
-                            font-weight: 700;
-                            color: #20212e;
-                            background: transparent;
-                            border: none;
-                            outline: none;
-                            padding: 0;
-                        "
-                        :title="`Na bločku: ${i.raw_name}`"
-                        @change="saveItem(i, { name: ($event.target as HTMLInputElement).value })"
-                        @keydown.enter="($event.target as HTMLInputElement).blur()"
-                    />
-                    <div style="text-align: right; white-space: nowrap">
-                        <div style="font-size: 14px; font-weight: 800" :style="{ color: Number(i.total) < 0 ? '#2ba35a' : '#20212e' }">
+            <div class="items">
+                <div v-for="i in items" :key="i.id" class="item" :class="{ gone: fullyReturned(i) }">
+                    <div class="line">
+                        <input
+                            :value="i.name"
+                            type="text"
+                            maxlength="191"
+                            aria-label="Názov položky"
+                            :title="`Na bločku: ${i.raw_name}`"
+                            @change="saveItem(i, { name: ($event.target as HTMLInputElement).value })"
+                            @keydown.enter="($event.target as HTMLInputElement).blur()"
+                        />
+                        <span class="sum">
                             {{ eurS(Number(i.total) - returnedValue(i)) }}
-                        </div>
-                        <div v-if="returnedOf(i) > 0" style="font-size: 11.5px; font-weight: 600; color: #b0b2bd; text-decoration: line-through">
-                            {{ eur(Number(i.total)) }}
-                        </div>
+                            <s v-if="returnedOf(i) > 0">{{ eur(Number(i.total)) }}</s>
+                        </span>
+                    </div>
+                    <div class="line meta">
+                        <span>
+                            {{ qty(i) }}<span v-if="Number(i.discount) > 0" class="g-good">, zľava {{ eur(Number(i.discount)) }}</span>
+                        </span>
+                        <span v-if="i.kind !== 'item'" class="g-pill">{{ i.kind === 'deposit' ? 'záloha' : 'zľava' }}</span>
+                        <span v-else class="pick">
+                            <span v-if="proposed(i)" class="g-pill" title="Navrhla ju AI, lebo sa nehodila žiadna zo zoznamu">nová</span>
+                            <select
+                                :value="i.category"
+                                aria-label="Kategória položky"
+                                @change="saveItem(i, { category: ($event.target as HTMLSelectElement).value })"
+                            >
+                                <!-- stará široká kategória: ostáva vybraná, ale znova sa do nej zaradiť nedá -->
+                                <option v-if="!selectable.has(i.category)" :value="i.category" disabled>
+                                    {{ itemCategories[i.category] ?? i.category }}
+                                </option>
+                                <optgroup v-for="g in itemCategoryGroups" :key="g.label" :label="g.label">
+                                    <option v-for="o in g.options" :key="o.key" :value="o.key">{{ o.label }}</option>
+                                </optgroup>
+                            </select>
+                        </span>
+                    </div>
+                    <div v-if="i.kind === 'item'" class="line meta returned">
+                        <template v-if="countable(i)">
+                            <span :class="{ 'g-good': returnedOf(i) > 0 }">Vrátené {{ num(returnedOf(i)) }} z {{ num(Number(i.quantity)) }}</span>
+                            <button type="button" :disabled="returnedOf(i) <= 0" aria-label="O kus menej" @click="setReturned(i, returnedOf(i) - 1)">
+                                −
+                            </button>
+                            <button type="button" :disabled="fullyReturned(i)" aria-label="O kus viac" @click="setReturned(i, returnedOf(i) + 1)">
+                                +
+                            </button>
+                        </template>
+                        <button
+                            v-else
+                            type="button"
+                            :class="{ on: fullyReturned(i) }"
+                            @click="setReturned(i, fullyReturned(i) ? 0 : Number(i.quantity))"
+                        >
+                            {{ fullyReturned(i) ? 'Vrátené do obchodu' : 'Označiť ako vrátené' }}
+                        </button>
                     </div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap">
-                    <span style="font-size: 11.5px; color: #9a9cab; font-weight: 600">{{ qty(i) }}</span>
-                    <span v-if="Number(i.discount) > 0" style="font-size: 11.5px; color: #2ba35a; font-weight: 700"
-                        >zľava {{ eur(Number(i.discount)) }}</span
-                    >
-                    <span
-                        v-if="i.kind === 'deposit'"
-                        style="font-size: 10.5px; font-weight: 800; color: #2a6ebd; background: #eef6ff; padding: 3px 7px; border-radius: 7px"
-                        >ZÁLOHA</span
-                    >
-                    <span
-                        v-else-if="i.kind === 'discount'"
-                        style="font-size: 10.5px; font-weight: 800; color: #2ba35a; background: #eefaf1; padding: 3px 7px; border-radius: 7px"
-                        >ZĽAVA</span
-                    >
-                    <template v-else>
-                        <span
-                            v-if="proposed(i)"
-                            style="
-                                margin-left: auto;
-                                font-size: 10.5px;
-                                font-weight: 800;
-                                color: #7a4fd6;
-                                background: #f3eefe;
-                                padding: 3px 7px;
-                                border-radius: 7px;
-                            "
-                            title="Túto kategóriu navrhla AI, lebo sa nehodila žiadna zo zoznamu"
-                            >NOVÁ KATEGÓRIA</span
-                        >
-                        <select
-                            :value="i.category"
-                            style="
-                                font-size: 12px;
-                                font-weight: 700;
-                                color: #61637a;
-                                background: #f1efe8;
-                                border: none;
-                                border-radius: 8px;
-                                padding: 4px 8px;
-                                max-width: 170px;
-                            "
-                            :style="{ marginLeft: proposed(i) ? '0' : 'auto' }"
-                            @change="saveItem(i, { category: ($event.target as HTMLSelectElement).value })"
-                        >
-                            <!-- stará široká kategória: ostáva vybraná, ale znova sa do nej zaradiť nedá -->
-                            <option v-if="!selectable.has(i.category)" :value="i.category" disabled>
-                                {{ itemCategories[i.category] ?? i.category }}
-                            </option>
-                            <optgroup v-for="g in itemCategoryGroups" :key="g.label" :label="g.label">
-                                <option v-for="o in g.options" :key="o.key" :value="o.key">{{ o.label }}</option>
-                            </optgroup>
-                        </select>
-                    </template>
-                </div>
-
-                <!-- Vrátenie položky do obchodu -->
-                <div v-if="i.kind === 'item'" style="display: flex; align-items: center; gap: 8px; margin-top: 8px">
-                    <template v-if="countable(i)">
-                        <span style="font-size: 11.5px; font-weight: 700" :style="{ color: returnedOf(i) > 0 ? '#2ba35a' : '#9a9cab' }">
-                            Vrátené {{ num(returnedOf(i)) }} z {{ num(Number(i.quantity)) }}
-                        </span>
-                        <button
-                            type="button"
-                            style="
-                                width: 26px;
-                                height: 26px;
-                                border-radius: 8px;
-                                background: #f1efe8;
-                                color: #61637a;
-                                font-weight: 800;
-                                font-size: 14px;
-                            "
-                            :disabled="returnedOf(i) <= 0"
-                            :style="{ opacity: returnedOf(i) <= 0 ? 0.4 : 1 }"
-                            title="O kus menej vrátených"
-                            @click="setReturned(i, returnedOf(i) - 1)"
-                        >
-                            −
-                        </button>
-                        <button
-                            type="button"
-                            style="
-                                width: 26px;
-                                height: 26px;
-                                border-radius: 8px;
-                                background: #f1efe8;
-                                color: #61637a;
-                                font-weight: 800;
-                                font-size: 14px;
-                            "
-                            :disabled="fullyReturned(i)"
-                            :style="{ opacity: fullyReturned(i) ? 0.4 : 1 }"
-                            title="O kus viac vrátených"
-                            @click="setReturned(i, returnedOf(i) + 1)"
-                        >
-                            +
-                        </button>
-                    </template>
-                    <button
-                        v-else
-                        type="button"
-                        style="font-size: 11.5px; font-weight: 800; padding: 5px 10px; border-radius: 8px"
-                        :style="{ background: fullyReturned(i) ? '#eefaf1' : '#f1efe8', color: fullyReturned(i) ? '#2ba35a' : '#61637a' }"
-                        :title="fullyReturned(i) ? 'Zrušiť vrátenie položky' : 'Označiť položku ako vrátenú do obchodu'"
-                        @click="setReturned(i, fullyReturned(i) ? 0 : Number(i.quantity))"
-                    >
-                        {{ fullyReturned(i) ? '✓ Vrátené' : 'Vrátené?' }}
-                    </button>
-                </div>
             </div>
-            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 500; margin: 10px 2px 16px; line-height: 1.5">
-                Názov a kategóriu môžeš opraviť — oprava platí pre všetky rovnaké položky, aj na ďalších bločkoch. Vrátené kusy sa nerátajú v prehľade
-                Položky; vrátenie peňazí na transakcii sa tým nemení.
-            </div>
+            <p class="g-note" style="margin: 14px 0 18px">
+                Oprava názvu či kategórie platí pre všetky rovnaké položky, aj na ďalších bločkoch. Vrátené kusy sa nerátajú v Položkách, sumu
+                transakcie to nemení.
+            </p>
 
-            <div style="display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap">
-                <a
-                    :href="`/receipts/${receipt.id}/file`"
-                    target="_blank"
-                    rel="noopener"
-                    style="
-                        flex: 1;
-                        text-align: center;
-                        font-weight: 800;
-                        font-size: 13px;
-                        padding: 12px 8px;
-                        border-radius: 12px;
-                        background: #f1efe8;
-                        color: #61637a;
-                        white-space: nowrap;
-                    "
-                >
+            <div class="tools">
+                <a :href="`/receipts/${receipt.id}/file`" target="_blank" rel="noopener" class="g-btn">
                     {{ receipt.is_image ? 'Otvoriť fotku' : 'Otvoriť PDF' }}
                 </a>
-                <button
-                    type="button"
-                    style="
-                        flex: 1;
-                        font-weight: 800;
-                        font-size: 13px;
-                        padding: 12px 8px;
-                        border-radius: 12px;
-                        background: #f1efe8;
-                        color: #61637a;
-                        white-space: nowrap;
-                    "
-                    @click="reprocess"
-                >
-                    Prečítať znova
-                </button>
-                <button
-                    type="button"
-                    style="
-                        flex: 1;
-                        font-weight: 800;
-                        font-size: 13px;
-                        padding: 12px 8px;
-                        border-radius: 12px;
-                        background: #f1efe8;
-                        color: #61637a;
-                        white-space: nowrap;
-                    "
-                    @click="pick"
-                >
-                    Nahradiť
-                </button>
-                <button
-                    type="button"
-                    style="
-                        flex: 1;
-                        font-weight: 800;
-                        font-size: 13px;
-                        padding: 12px 8px;
-                        border-radius: 12px;
-                        background: #fdeeed;
-                        color: #c0392b;
-                        white-space: nowrap;
-                    "
-                    @click="remove"
-                >
-                    Odstrániť
-                </button>
+                <button type="button" class="g-btn" @click="reprocess">Prečítať znova</button>
+                <button type="button" class="g-btn" @click="pick">Nahradiť</button>
+                <ConfirmDelete label="Odstrániť bloček" question="Odstrániť?" @confirm="remove" />
             </div>
         </template>
-
-        <button
-            type="button"
-            style="width: 100%; font-weight: 800; font-size: 14px; padding: 15px 10px; border-radius: 14px; background: #f1efe8; color: #61637a"
-            @click="emit('close')"
-        >
-            Zavrieť
-        </button>
     </Modal>
 </template>
+
+<style scoped>
+b {
+    font-weight: 600;
+}
+.txn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+small {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--g-ink-3);
+}
+.text {
+    margin: 18px 2px;
+    line-height: 1.55;
+    color: var(--g-ink-2);
+}
+.wait {
+    padding: 34px 0;
+    text-align: center;
+}
+.total {
+    font-size: 17px;
+    color: var(--g-ink);
+}
+.msg {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 13px;
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+.msg.bad {
+    background: var(--g-bad-bg);
+    color: var(--g-bad);
+}
+.msg.warn {
+    background: var(--g-warn-bg);
+    color: var(--g-warn);
+}
+.msg.info {
+    background: var(--g-info-bg);
+    color: var(--g-info);
+}
+.hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 8px;
+}
+.items {
+    margin-top: 12px;
+}
+.item {
+    padding: 11px 0;
+    border-top: 1px solid var(--g-line);
+}
+.gone input {
+    color: var(--g-ink-3);
+    text-decoration: line-through;
+}
+.line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.line > input {
+    flex: 1;
+    min-width: 0;
+    margin-left: -7px;
+    padding: 3px 7px;
+    border-radius: 8px;
+    background: transparent;
+    font-weight: 600;
+    text-overflow: ellipsis;
+}
+.line > input:hover,
+.line > input:focus {
+    background: var(--g-raise);
+}
+.sum {
+    font-weight: 600;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+s {
+    margin-left: 5px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--g-ink-3);
+}
+.meta {
+    margin-top: 5px;
+    font-size: 12.5px;
+    color: var(--g-ink-3);
+}
+.pick {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+}
+select {
+    max-width: 190px;
+    padding: 5px 9px;
+    border-radius: 9px;
+    background: var(--g-track);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--g-ink-2);
+}
+.returned {
+    justify-content: flex-start;
+    gap: 7px;
+}
+.returned button {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 9px;
+    background: var(--g-raise);
+    font-weight: 600;
+    color: var(--g-ink-2);
+}
+.returned button:disabled {
+    opacity: 0.4;
+}
+.returned .on {
+    background: var(--g-good-bg);
+    color: var(--g-good);
+}
+.tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+}
+</style>

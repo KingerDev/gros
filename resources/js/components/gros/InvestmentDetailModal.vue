@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
-import PortfolioChart from '@/components/gros/PortfolioChart.vue';
 import RangeChips from '@/components/gros/RangeChips.vue';
+import TimeChart from '@/components/gros/TimeChart.vue';
 import { useGros } from '@/composables/useGros';
 import { rangeChangeLabel } from '@/lib/gros';
 import { router } from '@inertiajs/vue3';
@@ -37,7 +38,7 @@ interface Investment {
 const props = defineProps<{ investment: Investment }>();
 const emit = defineEmits<{ close: []; buy: []; sell: []; edit: [] }>();
 
-const { eur, num, fmtUnits, kindLabel, hexToRgba, formatDate } = useGros();
+const { eur, num, fmtUnits, kindLabel, formatDate, inkOf, tintOf } = useGros();
 
 function ago(iso: string | null): string {
     if (!iso) return 'nikdy';
@@ -67,7 +68,10 @@ async function loadHistory(range?: number) {
     historyLoading.value = !history.value;
     try {
         const q = range === undefined ? '' : `?range=${range}`;
-        const r = await fetch(`/investments/${props.investment.id}/history${q}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+        const r = await fetch(`/investments/${props.investment.id}/history${q}`, {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+        });
         history.value = r.ok ? await r.json() : null;
     } catch {
         history.value = null;
@@ -87,88 +91,170 @@ const histChange = computed(() => {
 });
 const histChangeLabel = computed(() => rangeChangeLabel(history.value?.range ?? 0) ?? 'od prvého nákupu');
 
-const gainColor = computed(() => (props.investment.gain >= 0 ? '#2ba35a' : '#e8544e'));
+const signed = (n: number) => (n >= 0 ? '+' : '−') + eur(Math.abs(n));
+const tone = (n: number) => (n >= 0 ? 'g-good' : 'g-bad');
+
+const allLots = ref(false);
+const lots = computed(() => [...props.investment.lots].reverse().slice(0, allLots.value ? undefined : 6));
+
+const series = computed(() => history.value?.series ?? []);
+const points = computed(() => series.value.map((p) => ({ label: p.label, value: p.value })));
+const investedLine = computed(() => [{ values: series.value.map((p) => p.invested) }]);
+const dots = computed(() =>
+    series.value.flatMap((p, i) =>
+        Math.abs(p.bought) > 0.005 ? [{ index: i, color: p.bought > 0 ? 'var(--g-good-fill)' : 'var(--g-bad-fill)' }] : [],
+    ),
+);
+function describe(i: number): string {
+    const p = series.value[i];
+    const move = Math.abs(p.bought) > 0.005 ? `\n${p.bought > 0 ? 'Nákup' : 'Predaj'} ${eur(Math.abs(p.bought))}` : '';
+    return `${p.label}\nHodnota ${eur(p.value)}\nVklad ${eur(p.invested)}${move}`;
+}
 const pct = computed(() => (props.investment.cost > 0 ? (props.investment.gain / props.investment.cost) * 100 : 0));
 </script>
 
 <template>
-    <Modal :title="investment.ticker" @close="emit('close')">
-        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px; margin-top: -8px">
-            <span style="width: 46px; height: 46px; border-radius: 13px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; flex-shrink: 0" :style="{ background: hexToRgba(investment.color, 0.16), color: investment.color }">{{ investment.ticker.slice(0, 4) }}</span>
-            <div style="flex: 1; min-width: 0">
-                <div style="font-size: 15px; font-weight: 700">{{ investment.name }}</div>
-                <div style="font-size: 12px; color: #9a9cab; font-weight: 500">
-                    {{ kindLabel(investment.kind) }}
-                    <span v-if="investment.quote_source !== 'manual'"> · online ({{ investment.quote_symbol }}) · {{ ago(investment.last_price_at) }}</span>
-                    <span v-else> · manuálna cena</span>
-                </div>
+    <Modal wide :title="investment.ticker" @close="emit('close')">
+        <div class="head">
+            <span class="g-avatar" :style="{ background: tintOf(investment.color), color: inkOf(investment.color) }">{{
+                investment.ticker.slice(0, 4)
+            }}</span>
+            <div>
+                <p class="name">{{ investment.name }}</p>
+                <p class="g-note">
+                    {{ kindLabel(investment.kind) }},
+                    <template v-if="investment.quote_source !== 'manual'"
+                        >cena z burzy ({{ investment.quote_symbol }}) {{ ago(investment.last_price_at) }}</template
+                    >
+                    <template v-else>cena zadaná ručne</template>
+                </p>
             </div>
         </div>
 
-        <!-- Hodnota + výnos -->
-        <div style="background: #faf9f5; border-radius: 16px; padding: 18px; margin-bottom: 16px">
-            <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 10px">
-                <div>
-                    <div style="font-size: 12px; font-weight: 600; color: #8a8c9a">Aktuálna hodnota</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 28px; letter-spacing: -0.8px">{{ eur(investment.value) }}</div>
-                </div>
-                <div style="text-align: right">
-                    <div style="font-size: 13px; font-weight: 800" :style="{ color: gainColor }">{{ investment.gain >= 0 ? '+' : '−' }}{{ eur(investment.gain) }}</div>
-                    <div style="font-size: 13px; font-weight: 700" :style="{ color: gainColor }">{{ investment.gain >= 0 ? '+' : '−' }}{{ num(Math.abs(pct), 1) }} %</div>
-                </div>
+        <p class="g-hero" style="margin-top: 14px">{{ eur(investment.value) }}</p>
+        <p :class="tone(investment.gain)" style="font-weight: 600">
+            {{ signed(investment.gain) }} ({{ investment.gain >= 0 ? '+' : '−' }}{{ num(Math.abs(pct), 1) }} %) oproti vkladu
+        </p>
+        <div class="g-stats" style="grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); margin-top: 16px">
+            <div>
+                <p>Vklad</p>
+                <p class="v">{{ eur(investment.cost) }}</p>
             </div>
-            <div style="display: flex; gap: 18px; margin-top: 14px; flex-wrap: wrap">
-                <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Kusov</div><div style="font-size: 14px; font-weight: 700">{{ fmtUnits(investment.units) }}</div></div>
-                <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Ø nákup</div><div style="font-size: 14px; font-weight: 700">{{ eur(investment.buy_price) }}</div></div>
-                <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Cena teraz</div><div style="font-size: 14px; font-weight: 700">{{ eur(investment.current_price) }}</div></div>
-                <div><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Vklad</div><div style="font-size: 14px; font-weight: 700">{{ eur(investment.cost) }}</div></div>
-                <div v-if="investment.realized !== 0"><div style="font-size: 11px; color: #9a9cab; font-weight: 600">Realizované</div><div style="font-size: 14px; font-weight: 700" :style="{ color: investment.realized >= 0 ? '#2ba35a' : '#e8544e' }">{{ investment.realized >= 0 ? '+' : '−' }}{{ eur(investment.realized) }}</div></div>
+            <div>
+                <p>Kusov</p>
+                <p class="v">{{ fmtUnits(investment.units) }}</p>
+            </div>
+            <div>
+                <p>Priemerný nákup</p>
+                <p class="v">{{ eur(investment.buy_price) }}</p>
+            </div>
+            <div>
+                <p>Cena teraz</p>
+                <p class="v">{{ eur(investment.current_price) }}</p>
+            </div>
+            <div v-if="investment.realized !== 0">
+                <p>Z predajov</p>
+                <p class="v" :class="tone(investment.realized)">{{ signed(investment.realized) }}</p>
             </div>
         </div>
 
-        <!-- Vývoj pozície -->
-        <div v-if="investment.lots.length" style="margin-bottom: 16px">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px">
+        <div class="actions">
+            <button type="button" class="g-btn primary" @click="emit('buy')">Kúpiť</button>
+            <button type="button" class="g-btn" @click="emit('sell')">Predať</button>
+            <button type="button" class="g-btn" @click="emit('edit')">Upraviť</button>
+        </div>
+
+        <template v-if="investment.lots.length">
+            <div class="range">
                 <RangeChips v-if="history" :active="history.range" @select="loadHistory" />
-                <div
-                    v-if="histChange !== null"
-                    style="font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 20px"
-                    :style="{ color: histChange >= 0 ? '#2ba35a' : '#e8544e', background: histChange >= 0 ? '#e6f7ec' : '#fdeaea' }"
-                >
-                    {{ histChange >= 0 ? '▲' : '▼' }} {{ eur(Math.abs(histChange)) }} {{ histChangeLabel }}
-                </div>
+                <span v-if="histChange !== null" class="g-note" :class="tone(histChange)">{{ signed(histChange) }} {{ histChangeLabel }}</span>
             </div>
-            <div v-if="historyLoading" style="padding: 30px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 13px">Počítam vývoj…</div>
-            <PortfolioChart v-else-if="history && history.series.length" :series="history.series" :color="investment.color" />
-            <div v-if="investment.quote_source === 'manual' && investment.kind !== 'crypto'" style="margin-top: 8px; font-size: 11.5px; font-weight: 600; color: #9a9cab">
-                Manuálna cena nemá históriu — graf ukazuje nákupy v dnešnej cene.
-            </div>
-        </div>
+            <p v-if="historyLoading" class="g-note wait">Počítam vývoj…</p>
+            <TimeChart
+                v-else-if="points.length > 1"
+                :points="points"
+                :lines="investedLine"
+                :dots="dots"
+                :height="210"
+                name="Vývoj hodnoty pozície"
+                :describe="describe"
+            />
+            <p v-if="points.length > 1" class="g-note" style="margin-top: 6px">Svetlá čiara je vklad, bodky sú nákupy a predaje.</p>
+            <p v-if="investment.quote_source === 'manual' && investment.kind !== 'crypto'" class="g-note" style="margin-top: 6px">
+                Ručne zadaná cena nemá históriu, graf počíta nákupy v dnešnej cene.
+            </p>
+        </template>
 
-        <!-- Akcie -->
-        <div style="display: flex; gap: 8px; margin-bottom: 18px">
-            <button type="button" style="flex: 1; background: #e6f7ec; color: #2ba35a; font-weight: 700; font-size: 14px; padding: 12px; border-radius: 12px" @click="emit('buy')">Kúpiť</button>
-            <button type="button" style="flex: 1; background: #fdeaea; color: #e8544e; font-weight: 700; font-size: 14px; padding: 12px; border-radius: 12px" @click="emit('sell')">Predať</button>
-            <button type="button" style="background: #f1efe8; color: #61637a; font-weight: 700; font-size: 14px; padding: 12px 16px; border-radius: 12px" @click="emit('edit')">Upraviť</button>
-        </div>
-
-        <!-- História nákupov/predajov -->
-        <div style="font-size: 13px; font-weight: 700; color: #6a6c7a; margin-bottom: 8px">História ({{ investment.lots.length }})</div>
-        <div style="display: flex; flex-direction: column; gap: 4px">
-            <div v-for="l in [...investment.lots].reverse()" :key="l.id" style="display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 11px" style-hover="background:#faf9f5">
-                <span style="width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0" :style="{ background: l.type === 'buy' ? '#e6f7ec' : '#fdeaea', color: l.type === 'buy' ? '#2ba35a' : '#e8544e' }">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path v-if="l.type === 'buy'" d="M12 5v14M5 12h14" /><path v-else d="M5 12h14" /></svg>
+        <h3 class="g-h2" style="margin-top: 24px">Nákupy a predaje</h3>
+        <p v-if="!investment.lots.length" class="g-note" style="margin-top: 8px">Zatiaľ žiadne. Prvý pridáš tlačidlom Kúpiť.</p>
+        <div class="lots">
+            <div v-for="l in lots" :key="l.id" class="g-row">
+                <span class="grow">
+                    <span class="name">{{ l.type === 'buy' ? 'Nákup' : 'Predaj' }} {{ fmtUnits(l.units) }} ks</span>
+                    <span class="sub"
+                        >{{ formatDate(l.date) }}, {{ eur(l.price) }} za kus<template v-if="l.note">, {{ l.note }}</template></span
+                    >
                 </span>
-                <div style="flex: 1; min-width: 0">
-                    <div style="font-size: 13.5px; font-weight: 700">{{ l.type === 'buy' ? 'Nákup' : 'Predaj' }} · {{ fmtUnits(l.units) }} ks</div>
-                    <div style="font-size: 11.5px; color: #9a9cab; font-weight: 500">{{ eur(l.price) }} / kus · {{ formatDate(l.date) }}</div>
-                </div>
-                <div style="font-size: 13.5px; font-weight: 700; white-space: nowrap">{{ eur(l.units * l.price) }}</div>
-                <button type="button" style="width: 28px; height: 28px; border-radius: 8px; color: #c4c2ba; display: flex; align-items: center; justify-content: center; flex-shrink: 0" title="Zmazať" @click="delLot(l)">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></svg>
-                </button>
+                <span class="sum" :class="{ 'g-good': l.type !== 'buy' }">{{ l.type === 'buy' ? '' : '+' }}{{ eur(l.units * l.price) }}</span>
+                <ConfirmDelete :label="l.type === 'buy' ? 'Zmazať nákup' : 'Zmazať predaj'" @confirm="delLot(l)" />
             </div>
-            <div v-if="!investment.lots.length" style="padding: 20px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 13px">Žiadne nákupy. Klikni „Kúpiť".</div>
         </div>
+        <button v-if="investment.lots.length > lots.length" type="button" class="g-note g-textlink" style="margin-top: 8px" @click="allLots = true">
+            Zobraziť všetky ({{ investment.lots.length }})
+        </button>
     </Modal>
 </template>
+
+<style scoped>
+.head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.head .g-avatar {
+    font-size: 11.5px;
+    font-weight: 700;
+}
+.name {
+    font-weight: 600;
+}
+.v {
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.actions {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 20px;
+}
+.actions .g-btn {
+    justify-content: center;
+}
+.range {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 24px 0 8px;
+}
+.range .g-good {
+    color: var(--g-good);
+}
+.range .g-bad {
+    color: var(--g-bad);
+}
+.wait {
+    display: grid;
+    height: 210px;
+    place-items: center;
+}
+.lots {
+    margin: 6px -10px 0;
+}
+.lots .grow > span {
+    display: block;
+}
+</style>

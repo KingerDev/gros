@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { useForm } from '@inertiajs/vue3';
@@ -16,7 +17,7 @@ interface GoalEdit {
 const props = defineProps<{ goal?: GoalEdit | null }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { primary, primarySoft, ref: catalog } = useGros();
+const { ref: catalog } = useGros();
 const editing = computed(() => !!props.goal);
 
 const palette = computed(() => catalog.value?.palette ?? ['#4c8dff', '#9775fa', '#ff6b9d', '#22b8cf', '#f7931a', '#20c997']);
@@ -61,14 +62,14 @@ function destroy() {
                 <label class="gros-label">Cieľová suma</label>
                 <div class="gros-amount-wrap">
                     <input v-model="form.target_amount" type="text" inputmode="decimal" placeholder="0,00" class="gros-amount" />
-                    <span class="font-display" style="font-weight: 800; font-size: 22px; color: #b8b6ac">€</span>
+                    <span class="font-display" style="font-weight: 700; font-size: 22px; color: var(--g-ink-4)">€</span>
                 </div>
             </div>
             <div style="flex: 1; min-width: 130px">
                 <label class="gros-label">Našetrené</label>
                 <div class="gros-amount-wrap">
                     <input v-model="form.saved_amount" type="text" inputmode="decimal" placeholder="0,00" class="gros-amount" />
-                    <span class="font-display" style="font-weight: 800; font-size: 22px; color: #b8b6ac">€</span>
+                    <span class="font-display" style="font-weight: 700; font-size: 22px; color: var(--g-ink-4)">€</span>
                 </div>
             </div>
         </div>
@@ -84,7 +85,7 @@ function destroy() {
                         :style="{
                             background: c,
                             transform: form.color === c ? 'scale(1.15)' : 'none',
-                            boxShadow: form.color === c ? `0 0 0 2px #fff, 0 0 0 4px ${c}` : 'none',
+                            boxShadow: form.color === c ? `0 0 0 2px var(--g-card), 0 0 0 4px ${c}` : 'none',
                         }"
                         @click="form.color = c"
                     ></button>
@@ -95,41 +96,9 @@ function destroy() {
                 <input v-model="form.deadline" type="date" class="gros-input" />
             </div>
         </div>
-        <div style="display: flex; gap: 10px">
-            <button
-                v-if="editing"
-                type="button"
-                style="
-                    flex-shrink: 0;
-                    background: #fdeaea;
-                    color: #e8544e;
-                    font-weight: 800;
-                    font-size: 15px;
-                    padding: 15px 18px;
-                    border-radius: 14px;
-                "
-                @click="destroy"
-            >
-                <svg
-                    width="17"
-                    height="17"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                >
-                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-                </svg>
-            </button>
-            <button
-                type="button"
-                style="flex: 1; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-                :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}`, opacity: form.processing ? 0.7 : 1 }"
-                :disabled="form.processing"
-                @click="submit"
-            >
+        <div class="gros-actions">
+            <ConfirmDelete v-if="editing" big question="Zmazať cieľ?" @confirm="destroy" />
+            <button type="button" class="gros-submit" :disabled="form.processing" @click="submit">
                 {{ editing ? 'Uložiť zmeny' : 'Pridať cieľ' }}
             </button>
         </div>

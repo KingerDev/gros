@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Account;
 use App\Models\Receipt;
+use App\Services\AccountHistoryService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -11,7 +12,7 @@ use Inertia\Response;
 
 class AccountController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, AccountHistoryService $history): Response
     {
         $accounts = $request->user()->accounts()->orderByDesc('balance')->get()
             ->each(fn (Account $a) => $a->withTypeLabel());
@@ -19,6 +20,8 @@ class AccountController extends Controller
         return Inertia::render('gros/Accounts', [
             'accounts' => $accounts,
             'total' => (float) $accounts->sum('balance'),
+            // zostatky za posledných 12 týždňov, id účtu → rad čísel
+            'history' => (object) $history->weekly($request->user()),
         ]);
     }
 

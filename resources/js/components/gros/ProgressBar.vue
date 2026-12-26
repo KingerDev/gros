@@ -7,7 +7,7 @@ const clamped = computed(() => Math.max(0, Math.min(100, props.pct)));
 </script>
 
 <template>
-    <div style="background: #f1efe8; border-radius: 6px; overflow: hidden" :style="{ height: height + 'px' }">
+    <div style="background: var(--g-track); border-radius: 6px; overflow: hidden" :style="{ height: height + 'px' }">
         <div :style="{ height: '100%', width: clamped + '%', background: color, borderRadius: '6px', transition: 'width .3s' }"></div>
     </div>
 </template>

@@ -1,24 +1,12 @@
 <script setup lang="ts">
-import Card from '@/components/gros/Card.vue';
+import RangeInput from '@/components/gros/RangeInput.vue';
+import TimeChart from '@/components/gros/TimeChart.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import { Head, Link } from '@inertiajs/vue3';
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 
-interface Horizon {
-    years: number;
-    year: number;
-    low: number;
-    mid: number;
-    high: number;
-}
-interface Result {
-    ok: boolean;
-    purchase: { amount: number; recurring: boolean; horizons: Horizon[] } | null;
-    context: { income_share: number | null; income_days: number | null; surplus_months: number | null };
-}
-
-defineProps<{
+const props = defineProps<{
     context: {
         scenarios: Record<'low' | 'mid' | 'high', { label: string; return: number }>;
         retire_year: number;
@@ -27,223 +15,196 @@ defineProps<{
     };
 }>();
 
-const { eur, num, grad, primary, primarySoft } = useGros();
+const { eur, eurAbout, num } = useGros();
 
-const amount = ref<number | null>(null);
+const amount = ref<number>(300);
 const recurring = ref(false);
-const result = ref<Result | null>(null);
-const loading = ref(false);
+const sum = computed(() => Math.max(0, Number(amount.value) || 0));
 
-let timer: ReturnType<typeof setTimeout> | undefined;
+// Posuvník má jemný krok pri malých sumách a hrubý pri veľkých.
+const STEPS = [10, 20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10_000, 15_000, 20_000];
+const notch = computed({
+    get: () => STEPS.reduce((best, s, i) => (Math.abs(s - sum.value) < Math.abs(STEPS[best] - sum.value) ? i : best), 0),
+    set: (i: number) => (amount.value = STEPS[i]),
+});
 
-async function calculate() {
-    if (!amount.value || amount.value <= 0) {
-        result.value = null;
-        return;
-    }
-    loading.value = true;
-    const q = new URLSearchParams({ amount: String(amount.value), recurring: recurring.value ? '1' : '0' });
-    try {
-        const r = await fetch('/purchase/calculate?' + q.toString(), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-        result.value = await r.json();
-    } catch {
-        result.value = null;
-    } finally {
-        loading.value = false;
-    }
+// ── Mierka: koľko práce je v tej sume ───────────────────────────────────
+const year = new Date().getFullYear();
+const perYear = computed(() => sum.value * 12);
+const days = computed(() => (props.context.monthly_income > 0 ? sum.value / (props.context.monthly_income / 30) : null));
+const surplusMonths = computed(() => (props.context.monthly_surplus > 0 ? sum.value / props.context.monthly_surplus : null));
+const surplusShare = computed(() => (props.context.monthly_surplus > 0 ? (sum.value / props.context.monthly_surplus) * 100 : null));
+/** „1 deň", „3 dni", „4,5 dňa", „12 dní" */
+function dayWord(n: number): string {
+    const whole = Math.abs(n - Math.round(n)) < 0.05 || n >= 10;
+    if (!whole) return 'dňa';
+    const r = Math.round(n);
+    return r === 1 ? 'deň' : r > 1 && r < 5 ? 'dni' : 'dní';
 }
 
-watch([amount, recurring], () => {
-    clearTimeout(timer);
-    timer = setTimeout(calculate, 400);
-});
+// ── Čím by suma bola v portfóliu (rovnaký vzorec ako dôchodkový plán) ────
+const years = computed(() => Math.max(1, props.context.retire_year - year));
+function grow(n: number, rate: number): number {
+    if (!recurring.value) return sum.value * (1 + rate / 100) ** n;
+    const m = (1 + rate / 100) ** (1 / 12) - 1;
+    return m <= 1e-9 ? sum.value * n * 12 : sum.value * (((1 + m) ** (n * 12) - 1) / m);
+}
+const line = (rate: number) => Array.from({ length: years.value + 1 }, (_, n) => grow(n, rate));
+const low = computed(() => line(props.context.scenarios.low.return));
+const mid = computed(() => line(props.context.scenarios.mid.return));
+const high = computed(() => line(props.context.scenarios.high.return));
+const points = computed(() => mid.value.map((value, i) => ({ value, label: String(year + i) })));
 
-const purchase = computed(() => result.value?.purchase ?? null);
-
-/** Najdlhší horizont je ten, ktorý bolí najviac — ten patrí do hlavičky. */
-const headline = computed(() => {
-    const h = purchase.value?.horizons ?? [];
-    return h.length ? h[h.length - 1] : null;
-});
-
-/** Rýchle sumy, aby sa nemuselo písať. */
-const presets = [50, 100, 300, 500, 1000, 2000];
+const hover = ref<number | null>(null);
+const at = computed(() => hover.value ?? years.value);
+const yearWord = (n: number) => (n === 1 ? 'rok' : n < 5 ? 'roky' : 'rokov');
 </script>
 
 <template>
     <Head title="Oplatí sa?" />
-    <GrosLayout title="Oplatí sa?" subtitle="Čím by tá suma bola, keby išla do portfólia">
-        <div class="gros-rise">
-            <!-- ── Vstup ───────────────────────────────────────────────── -->
-            <Card>
-                <label style="font-size: 12px; font-weight: 700; color: #8a8c9a; display: block; margin-bottom: 8px"> Koľko to stojí? </label>
-                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-                    <input
-                        v-model.number="amount"
-                        type="number"
-                        min="0"
-                        step="10"
-                        placeholder="0"
-                        autofocus
-                        class="font-display"
-                        style="
-                            flex: 1;
-                            min-width: 180px;
-                            background: #f7f6f2;
-                            border: 1.5px solid #eceae2;
-                            border-radius: 14px;
-                            padding: 16px 18px;
-                            font-size: 30px;
-                            font-weight: 800;
-                            letter-spacing: -1px;
-                            color: #20212e;
-                            outline: none;
-                        "
+    <GrosLayout title="Oplatí sa?" subtitle="Cena vyjadrená v čase, nie v eurách">
+        <div class="g-page gros-rise">
+            <div class="g-grid">
+                <section class="g-card c5">
+                    <div class="g-chips">
+                        <button type="button" class="g-chip" :class="{ on: !recurring }" @click="recurring = false">Jednorazovo</button>
+                        <button type="button" class="g-chip" :class="{ on: recurring }" @click="recurring = true">Každý mesiac</button>
+                    </div>
+                    <label class="price">
+                        <span class="g-lead">Koľko to stojí</span>
+                        <span class="field">
+                            <input
+                                v-model.number="amount"
+                                type="number"
+                                min="0"
+                                step="10"
+                                :style="{ width: Math.max(1, String(amount).length) * 0.95 + 'ch' }"
+                            />€
+                        </span>
+                    </label>
+                    <RangeInput v-model="notch" :max="STEPS.length - 1" label="Cena" />
+
+                    <dl v-if="sum > 0">
+                        <div v-if="recurring">
+                            <dt>Za rok zaplatíš</dt>
+                            <dd class="g-figure">{{ eur(perYear) }}</dd>
+                        </div>
+                        <div v-if="days !== null">
+                            <dt>{{ recurring ? 'Každý mesiac na to pracuješ' : 'Pracuješ na to' }}</dt>
+                            <dd class="g-figure">{{ num(days, days < 10 ? 1 : 0) }} {{ dayWord(days) }}</dd>
+                        </div>
+                        <div v-if="recurring && surplusShare !== null">
+                            <dt>Z toho, čo ti mesačne zostáva</dt>
+                            <dd class="g-figure">{{ num(surplusShare, 0) }} %</dd>
+                        </div>
+                        <div v-else-if="surplusMonths !== null">
+                            <dt>Ušetríš to za</dt>
+                            <dd class="g-figure">
+                                {{
+                                    surplusMonths < 1
+                                        ? `${num(Math.ceil(surplusMonths * 30))} ${dayWord(Math.ceil(surplusMonths * 30))}`
+                                        : `${num(surplusMonths, 1)} mes.`
+                                }}
+                            </dd>
+                        </div>
+                    </dl>
+                    <p v-if="context.monthly_income > 0" class="g-note">
+                        Priemerný príjem {{ eur(context.monthly_income) }} mesačne, po spotrebe zostáva {{ eur(context.monthly_surplus) }}.
+                    </p>
+                </section>
+
+                <section class="g-card c7">
+                    <p class="g-lead">
+                        V portfóliu by z toho {{ hover === null ? 'do dôchodku' : `za ${at} ${yearWord(at)}` }}, v roku {{ year + at }}, bolo okolo
+                    </p>
+                    <p class="g-hero">{{ eurAbout(mid[at]) }}</p>
+                    <p class="g-note">
+                        Podľa trhu {{ eurAbout(low[at]) }} až {{ eurAbout(high[at])
+                        }}<template v-if="recurring">, z toho vklady {{ eur(perYear * at) }}</template
+                        >. V dnešných cenách.
+                    </p>
+                    <TimeChart
+                        v-model:hover="hover"
+                        style="margin-top: 16px"
+                        :points="points"
+                        :band="{ lo: low, hi: high }"
+                        :height="250"
+                        from-zero
+                        name="Hodnota v portfóliu po rokoch"
+                        :describe="(i) => `${year + i}\n${eurAbout(low[i])} až ${eurAbout(high[i])}`"
                     />
-                    <div style="display: flex; background: #f7f6f2; border-radius: 12px; padding: 3px">
-                        <button
-                            v-for="opt in [
-                                { k: false, l: 'Jednorazovo' },
-                                { k: true, l: 'Mesačne' },
-                            ]"
-                            :key="String(opt.k)"
-                            type="button"
-                            style="font-size: 13px; font-weight: 700; padding: 10px 15px; border-radius: 10px; white-space: nowrap"
-                            :style="
-                                recurring === opt.k
-                                    ? { background: '#fff', color: '#20212e', boxShadow: '0 2px 6px rgba(60,55,40,0.08)' }
-                                    : { color: '#9a9cab' }
-                            "
-                            @click="recurring = opt.k"
-                        >
-                            {{ opt.l }}
-                        </button>
-                    </div>
-                </div>
+                </section>
 
-                <div style="display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px">
-                    <button
-                        v-for="p in presets"
-                        :key="p"
-                        type="button"
-                        style="font-size: 12.5px; font-weight: 700; padding: 8px 13px; border-radius: 10px; background: #f7f6f2; color: #6a6c7a"
-                        @click="amount = p"
-                    >
-                        {{ eur(p) }}
-                    </button>
-                </div>
-            </Card>
-
-            <!-- ── Výsledok ────────────────────────────────────────────── -->
-            <template v-if="amount && amount > 0">
-                <div
-                    v-if="headline"
-                    style="border-radius: 20px; padding: 26px; color: #fff; margin-top: 14px"
-                    :style="{ background: grad, boxShadow: `0 16px 34px ${primarySoft}`, opacity: loading ? 0.6 : 1, transition: 'opacity .2s' }"
-                >
-                    <div style="font-size: 13px; font-weight: 600; opacity: 0.9">
-                        <template v-if="recurring">{{ eur(amount) }} mesačne by do roku {{ headline.year }} bolo</template>
-                        <template v-else>{{ eur(amount) }} by do roku {{ headline.year }} bolo</template>
-                    </div>
-                    <div class="font-display" style="font-weight: 800; font-size: 40px; letter-spacing: -1.6px; margin-top: 6px">
-                        {{ eur(headline.low) }} – {{ eur(headline.high) }}
-                    </div>
-                    <div style="font-size: 13px; font-weight: 600; opacity: 0.9; margin-top: 4px">
-                        v dnešných eurách, pri {{ num(context.scenarios.low.return, 0) }} až {{ num(context.scenarios.high.return, 0) }} % ročne po
-                        inflácii · pri {{ num(context.scenarios.mid.return, 0) }} % {{ eur(headline.mid) }}
-                    </div>
-                </div>
-
-                <div
-                    v-else-if="loading"
-                    style="
-                        background: #fff;
-                        border-radius: 20px;
-                        padding: 40px;
-                        text-align: center;
-                        color: #b0b2bd;
-                        font-weight: 600;
-                        font-size: 14px;
-                        margin-top: 14px;
-                        box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05);
-                    "
-                >
-                    Počítam…
-                </div>
-
-                <!-- horizonty -->
-                <Card v-if="purchase?.horizons.length" title="Za koľko rokov" style="margin-top: 14px">
-                    <div style="display: flex; flex-direction: column; gap: 9px; margin-top: 16px">
-                        <div
-                            v-for="h in purchase.horizons"
-                            :key="h.years"
-                            style="
-                                display: flex;
-                                align-items: center;
-                                gap: 12px;
-                                flex-wrap: wrap;
-                                background: #f7f6f2;
-                                border-radius: 13px;
-                                padding: 13px 16px;
-                            "
-                        >
-                            <span style="font-size: 13px; font-weight: 800; min-width: 74px">{{ h.years }} rokov</span>
-                            <span style="font-size: 11.5px; font-weight: 600; color: #9a9cab">do {{ h.year }}</span>
-                            <span style="margin-left: auto; font-size: 12px; font-weight: 600; color: #9a9cab">
-                                {{ eur(h.low) }} – {{ eur(h.high) }}
-                            </span>
-                            <span
-                                class="font-display"
-                                style="font-weight: 800; font-size: 18px; min-width: 96px; text-align: right"
-                                :style="{ color: primary }"
-                            >
-                                {{ eur(h.mid) }}
-                            </span>
-                        </div>
-                    </div>
-                </Card>
-
-                <!-- mierka voči príjmu -->
-                <Card v-if="result?.context && !recurring" title="Iná mierka" style="margin-top: 14px">
-                    <div style="display: flex; flex-wrap: wrap; gap: 26px; margin-top: 16px">
-                        <div v-if="result.context.income_days !== null">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Dní tvojho príjmu</div>
-                            <div class="font-display" style="font-weight: 800; font-size: 24px; margin-top: 3px">
-                                {{ num(result.context.income_days, 1) }}
-                            </div>
-                        </div>
-                        <div v-if="result.context.income_share !== null">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Z mesačného príjmu</div>
-                            <div class="font-display" style="font-weight: 800; font-size: 24px; margin-top: 3px">
-                                {{ num(result.context.income_share, 0) }} %
-                            </div>
-                        </div>
-                        <div v-if="result.context.surplus_months !== null">
-                            <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Mesiacov tvojho prebytku</div>
-                            <div class="font-display" style="font-weight: 800; font-size: 24px; margin-top: 3px">
-                                {{ num(result.context.surplus_months, 1) }}
-                            </div>
-                        </div>
-                    </div>
-                    <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; line-height: 1.6; margin-top: 14px">
-                        Merané z tvojich transakcií: príjem {{ eur(context.monthly_income) }}/mes., po spotrebe ti ostáva
-                        {{ eur(context.monthly_surplus) }}.
-                    </div>
-                </Card>
-            </template>
-
-            <!-- ── Ako to čítať ────────────────────────────────────────── -->
-            <Card title="Ako to čítať" style="margin-top: 14px">
-                <div style="font-size: 12.5px; color: #6a6c7a; font-weight: 600; line-height: 1.7; margin-top: 12px">
-                    Toto nemá od nákupu odhovárať. Väčšina vecí, ktoré si kúpiš, za to stojí — a peniaze, ktoré nikdy neminieš, sú na nič. Zmyslom je
-                    vidieť cenu aj v druhej mene: <b>v čase</b>. Keď to potom aj tak kúpiš, vieš, že to naozaj chceš. <br /><br />
-                    Počíta sa s tými istými tromi predpokladmi ako
-                    <Link href="/retirement" style="font-weight: 800; text-decoration: underline; color: #6a6c7a">tvoj dôchodkový plán</Link>: 3, 5 a
-                    7 % ročne po inflácii aj poplatkoch. Je to zložené úročenie, nie predpoveď — trh môže priniesť menej aj viac. <br /><br />
-                    <b>Mesačne</b> vyjde násobne drahšie než jednorazovo, aj keď suma vyzerá malá. Ale pamätaj, že za ten výdavok aj niečo dostávaš —
-                    toto číslo ukazuje len jednu stranu.
-                </div>
-            </Card>
+                <section class="g-card">
+                    <h2 class="g-h2">Ako to čítať</h2>
+                    <p class="read">
+                        Nemá ťa to od nákupu odhovoriť. Peniaze, ktoré nikdy neminieš, sú na nič. Zmyslom je vidieť cenu aj v čase, a keď to potom aj
+                        tak kúpiš, vieš, že to naozaj chceš. Číslo vpravo ukazuje len jednu stranu: za výdavok aj niečo dostávaš.
+                    </p>
+                    <p class="read">
+                        Pás na grafe je výnos {{ num(context.scenarios.low.return, 0) }} až {{ num(context.scenarios.high.return, 0) }} % ročne po
+                        inflácii aj poplatkoch, čiara {{ num(context.scenarios.mid.return, 0) }} %. Rovnaké predpoklady používa aj
+                        <Link href="/retirement" class="g-textlink">dôchodkový plán</Link>. Nie je to predpoveď, trh môže priniesť menej aj viac.
+                    </p>
+                </section>
+            </div>
         </div>
     </GrosLayout>
 </template>
+
+<style scoped>
+.price {
+    display: block;
+    margin-top: 20px;
+}
+.field {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-family: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
+    font-size: clamp(40px, 9cqw, 58px);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.15;
+}
+.field input {
+    max-width: 85%;
+    padding: 0;
+    border: 0;
+    border-bottom: 2px dashed var(--g-line-2);
+    background: none;
+    box-shadow: none;
+    color: var(--g-ink);
+    font: inherit;
+    letter-spacing: inherit;
+}
+.field input:focus {
+    outline: none;
+    border-bottom: 2px solid var(--g-accent);
+}
+dl {
+    margin: 18px 0 14px;
+}
+dl div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 11px 0;
+    border-top: 1px solid var(--g-line);
+}
+dt {
+    color: var(--g-ink-2);
+}
+dd {
+    font-size: 19px;
+}
+.read {
+    max-width: 82ch;
+    margin-top: 10px;
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--g-ink-2);
+}
+</style>

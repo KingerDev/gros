@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import AddButton from '@/components/gros/AddButton.vue';
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
+import MonthlyBars from '@/components/gros/MonthlyBars.vue';
+import PaymentCalendar from '@/components/gros/PaymentCalendar.vue';
 import SubscriptionModal from '@/components/gros/SubscriptionModal.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import { daysBetween, parseDay, today } from '@/lib/days';
+import { isoDate } from '@/lib/quickEntry';
 import { Head, router } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 interface Subscription {
     id: number;
@@ -17,17 +22,82 @@ interface Subscription {
     category_id: number | null;
 }
 
-defineProps<{
+const props = defineProps<{
     subscriptions: Subscription[];
     accounts: { id: number; name: string }[];
     totals: { monthly: number; yearly: number; count: number };
 }>();
 
-const { eur, grad, primary, primarySoft, hexToRgba, formatDate } = useGros();
+const { eur, formatDate, inkOf, tintOf } = useGros();
+
+// ── Platby na 12 mesiacov dopredu ───────────────────────────────────────
+const fmtMonth = new Intl.DateTimeFormat('sk-SK', { month: 'long', year: 'numeric' });
+const fmtShort = new Intl.DateTimeFormat('sk-SK', { month: 'short' });
+const now = parseDay(today());
+const months = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    return { key: isoDate(d).slice(0, 7), short: fmtShort.format(d), name: fmtMonth.format(d) };
+});
+
+/** Dátum o N mesiacov; 31. sa v kratšom mesiaci platí posledný deň. */
+function shiftMonths(iso: string, n: number): string {
+    const d = parseDay(iso);
+    const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate();
+    return isoDate(new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), last)));
+}
+const payments = computed(() =>
+    props.subscriptions.flatMap((s) => {
+        const out: { id: number; name: string; amount: number; date: string; color: string; yearly: boolean }[] = [];
+        const step = s.cycle === 'yearly' ? 12 : 1;
+        for (let n = 0; n < 24; n += step) {
+            const date = shiftMonths(s.next_payment, n);
+            if (date.slice(0, 7) > months[11].key) break;
+            out.push({ id: s.id, name: s.name, amount: Number(s.amount), date, color: s.color, yearly: step === 12 });
+        }
+        return out;
+    }),
+);
+const byMonth = computed(() =>
+    months.map((m) => {
+        const list = payments.value.filter((p) => p.date.slice(0, 7) === m.key);
+        return { ...m, list, sum: list.reduce((s, p) => s + p.amount, 0), yearly: list.filter((p) => p.yearly) };
+    }),
+);
+const bars = computed(() =>
+    byMonth.value.map((m) => ({
+        label: m.short,
+        name: m.name,
+        bars: [
+            {
+                value: m.sum,
+                color: 'var(--g-accent)',
+                title: eur(m.sum) + (m.yearly.length ? `, z toho ročné ${m.yearly.map((p) => p.name).join(', ')}` : ''),
+            },
+        ],
+    })),
+);
+// tento mesiac, a keď je už všetko zaplatené, najbližší s platbou
+const picked = ref<number | null>(null);
+const month = computed(() => {
+    const i = picked.value ?? byMonth.value.findIndex((m) => m.list.length);
+    return { index: Math.max(0, i), ...byMonth.value[Math.max(0, i)] };
+});
+const dearest = computed(() => byMonth.value.reduce((a, b) => (b.sum > a.sum + 0.005 ? b : a), byMonth.value[0]));
+const uneven = computed(() => dearest.value.yearly.length > 0 && dearest.value.sum > props.totals.monthly * 1.15);
+
+const active = ref<number | null>(null);
+const sorted = computed(() => [...props.subscriptions].sort((a, b) => a.next_payment.localeCompare(b.next_payment)));
+const perYear = (s: Subscription) => Number(s.amount) * (s.cycle === 'yearly' ? 1 : 12);
+function when(iso: string): string {
+    const d = daysBetween(today(), iso.slice(0, 10));
+    if (d < 0) return `mala prísť ${formatDate(iso)}`;
+    if (d === 0) return 'dnes';
+    if (d === 1) return 'zajtra';
+    return d < 5 ? `o ${d} dni` : d <= 31 ? `o ${d} dní` : formatDate(iso);
+}
 
 const modalOpen = ref(false);
 const editSub = ref<Subscription | null>(null);
-
 function openNew() {
     editSub.value = null;
     modalOpen.value = true;
@@ -43,124 +113,95 @@ function cancel(s: Subscription) {
 
 <template>
     <Head title="Predplatné" />
-    <GrosLayout title="Predplatné" subtitle="Opakované platby">
+    <GrosLayout title="Predplatné" subtitle="Čo sa strhne samo a kedy">
         <template #action>
             <AddButton label="Pridať predplatné" @click="openNew" />
         </template>
 
-        <div class="gros-rise">
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px">
-                <div style="border-radius: 20px; padding: 22px; color: #fff" :style="{ background: grad, boxShadow: `0 16px 34px ${primarySoft}` }">
-                    <div style="font-size: 13px; font-weight: 600; opacity: 0.9">Mesačne</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 30px; letter-spacing: -1px; margin-top: 8px">
-                        {{ eur(totals.monthly) }}
-                    </div>
-                </div>
-                <div style="background: #fff; border-radius: 20px; padding: 22px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 13px; font-weight: 600; color: #8a8c9a">Ročne</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 30px; letter-spacing: -1px; margin-top: 8px">
-                        {{ eur(totals.yearly) }}
-                    </div>
-                </div>
-                <div style="background: #fff; border-radius: 20px; padding: 22px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 13px; font-weight: 600; color: #8a8c9a">Aktívne predplatné</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 30px; letter-spacing: -1px; margin-top: 8px">
-                        {{ totals.count }}
-                    </div>
-                </div>
+        <div class="g-page gros-rise">
+            <div v-if="!subscriptions.length" class="g-card g-empty">
+                <strong>Zatiaľ žiadne predplatné</strong>
+                <p>Pridaj Netflix, poistku či posilňovňu. Uvidíš, čo ťa stoja za rok a v ktorom mesiaci sa platby stretnú.</p>
+                <button type="button" class="g-btn primary" @click="openNew">Pridať predplatné</button>
             </div>
 
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 2px 12px">
-                <div class="font-display" style="font-weight: 700; font-size: 17px">Najbližšie platby</div>
-                <button
-                    type="button"
-                    style="
-                        display: flex;
-                        align-items: center;
-                        gap: 6px;
-                        color: #fff;
-                        font-weight: 700;
-                        font-size: 13px;
-                        padding: 9px 14px;
-                        border-radius: 11px;
-                        white-space: nowrap;
-                    "
-                    :style="{ background: primary, boxShadow: `0 6px 14px ${primarySoft}` }"
-                    @click="openNew"
-                >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-                        <path d="M12 5v14M5 12h14" />
-                    </svg>
-                    Pridať predplatné
-                </button>
-            </div>
-
-            <div style="background: #fff; border-radius: 20px; padding: 10px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                <div
-                    v-for="s in subscriptions"
-                    :key="s.id"
-                    style="display: flex; align-items: center; gap: 13px; padding: 14px; border-radius: 14px; cursor: pointer"
-                    @click="openEdit(s)"
-                >
-                    <span
-                        style="
-                            width: 44px;
-                            height: 44px;
-                            border-radius: 13px;
-                            display: flex;
-                            align-items: center;
-                            justify-content: center;
-                            font-weight: 800;
-                            font-size: 16px;
-                            flex-shrink: 0;
-                        "
-                        :style="{ background: hexToRgba(s.color, 0.14), color: s.color }"
-                        >{{ s.name[0] }}</span
-                    >
-                    <div style="flex: 1; min-width: 0">
-                        <div style="font-size: 14.5px; font-weight: 700">{{ s.name }}</div>
-                        <div style="font-size: 12px; color: #9a9cab; font-weight: 500">Ďalšia platba {{ formatDate(s.next_payment) }}</div>
+            <div v-else class="g-grid">
+                <section class="g-card c5 side">
+                    <div>
+                        <p class="g-lead">Mesačne v priemere</p>
+                        <p class="g-hero">{{ eur(totals.monthly) }}</p>
+                        <p class="g-note">
+                            Za rok {{ eur(totals.yearly) }}.
+                            <template v-if="uneven">
+                                Najviac naraz odíde v mesiaci {{ dearest.name }}: {{ eur(dearest.sum) }}, lebo vtedy sa platí
+                                {{ dearest.yearly.map((p) => p.name).join(', ') }}.
+                            </template>
+                        </p>
                     </div>
-                    <span style="font-size: 11px; font-weight: 700; color: #6a6c7a; background: #f1efe8; padding: 4px 9px; border-radius: 20px">{{
-                        s.cycle === 'monthly' ? 'mesačne' : 'ročne'
-                    }}</span>
-                    <div style="font-size: 15px; font-weight: 800; width: 78px; text-align: right">{{ eur(Number(s.amount)) }}</div>
-                    <button
-                        type="button"
-                        style="
-                            width: 34px;
-                            height: 34px;
-                            border-radius: 11px;
-                            background: #f1efe8;
-                            color: #9a9cab;
-                            display: flex;
-                            align-items: center;
-                            justify-content: center;
-                            flex-shrink: 0;
-                        "
-                        title="Zrušiť predplatné"
-                        @click.stop="cancel(s)"
+                    <MonthlyBars :items="bars" :height="150" :bar-max="26" :active="month.index" pickable @pick="picked = $event" />
+                </section>
+
+                <section class="g-card c7">
+                    <div class="g-head">
+                        <h2 class="cap">{{ month.name }}</h2>
+                        <span>{{ month.list.length ? eur(month.sum) : 'žiadna platba' }}</span>
+                    </div>
+                    <PaymentCalendar v-model:active="active" style="margin-top: 14px" :month="month.key" :items="month.list" />
+                </section>
+
+                <section class="g-card list">
+                    <div
+                        v-for="s in sorted"
+                        :key="s.id"
+                        class="g-row click"
+                        :class="{ dim: active !== null && active !== s.id }"
+                        role="button"
+                        tabindex="0"
+                        :aria-label="`Upraviť ${s.name}`"
+                        @click="openEdit(s)"
+                        @keydown.enter.self="openEdit(s)"
+                        @mouseenter="active = s.id"
+                        @mouseleave="active = null"
                     >
-                        <svg
-                            width="15"
-                            height="15"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2.2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        >
-                            <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-                        </svg>
-                    </button>
-                </div>
-                <div v-if="!subscriptions.length" style="padding: 40px 16px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 14px">
-                    Zatiaľ žiadne predplatné
-                </div>
+                        <span class="g-avatar" :style="{ background: tintOf(s.color), color: inkOf(s.color) }">{{ s.name[0] }}</span>
+                        <div class="grow">
+                            <div class="name">{{ s.name }}</div>
+                            <div class="sub">{{ when(s.next_payment) }}</div>
+                        </div>
+                        <div class="price">
+                            <div class="sum">{{ eur(Number(s.amount)) }}</div>
+                            <div class="sub">{{ s.cycle === 'yearly' ? 'raz ročne' : `${eur(perYear(s))} za rok` }}</div>
+                        </div>
+                        <ConfirmDelete label="Zrušiť predplatné" question="Zrušiť?" @confirm="cancel(s)" />
+                    </div>
+                </section>
             </div>
         </div>
 
         <SubscriptionModal v-if="modalOpen" :subscription="editSub" :accounts="accounts" @close="modalOpen = false" />
     </GrosLayout>
 </template>
+
+<style scoped>
+.side {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 34px;
+}
+.cap::first-letter {
+    text-transform: uppercase;
+}
+.list {
+    padding: 8px;
+}
+.price {
+    text-align: right;
+}
+.g-row {
+    transition: opacity 0.15s;
+}
+.dim {
+    opacity: 0.45;
+}
+</style>

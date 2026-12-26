@@ -154,6 +154,15 @@ class PeriodTest extends TestCase
         $this->assertSame('2026-02-28', $prev->to->toDateString());
     }
 
+    /** Hľadanie z ⌘K otvorí celú históriu, no obdobie na ostatných stránkach nechá. */
+    public function test_searching_all_history_does_not_change_the_remembered_period(): void
+    {
+        $this->period(['period' => 'month', 'ref' => '2026-02']);
+
+        $this->assertSame('all', $this->period(['period' => 'all', 'q' => 'Lidl'])->key);
+        $this->assertSame('2026-02', $this->period([])->ref);
+    }
+
     protected function tearDown(): void
     {
         CarbonImmutable::setTestNow();

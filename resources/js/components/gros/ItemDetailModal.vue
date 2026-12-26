@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import LineChart from '@/components/gros/LineChart.vue';
 import Modal from '@/components/gros/Modal.vue';
+import MonthlyBars from '@/components/gros/MonthlyBars.vue';
+import TimeChart from '@/components/gros/TimeChart.vue';
 import { useGros } from '@/composables/useGros';
+import { ReceiptText } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 
 // Detail jednej položky z dokladov za celú históriu: koľko ma stojí, ako často
@@ -9,7 +11,7 @@ import { computed, onMounted, ref } from 'vue';
 const props = defineProps<{ name: string }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { eur, num, primary, formatDate } = useGros();
+const { eur, num, formatDate } = useGros();
 
 interface Detail {
     name: string;
@@ -67,18 +69,34 @@ onMounted(async () => {
 const unit = computed(() => data.value?.unit ?? 'ks');
 const qty = (n: number) => num(n, Number.isInteger(n) ? 0 : 2);
 
+const pct = (n: number) => num(Math.abs(n), Math.abs(n) >= 10 ? 0 : 1) + ' %';
+
+// Cena sa sleduje v jednom obchode: iný obchod nie je zdraženie. Prvý je ten, kde kupujem najčastejšie.
+const shops = computed(() => {
+    const by = new Map<string, Detail['prices']>();
+    for (const p of data.value?.prices ?? []) by.set(p.merchant, [...(by.get(p.merchant) ?? []), p]);
+    return [...by].filter(([, list]) => list.length > 1).sort((a, b) => b[1].length - a[1].length);
+});
+const shop = ref<string | null>(null);
+const shopName = computed(() => shop.value ?? shops.value[0]?.[0] ?? null);
+const shopPrices = computed(() => shops.value.find(([name]) => name === shopName.value)?.[1] ?? []);
 const pricePoints = computed(() =>
-    (data.value?.prices ?? []).map((p) => ({
-        // os X je úzka — stačí deň a mesiac, celý dátum je v bubline
-        label: `${Number(p.date.slice(8, 10))}.${Number(p.date.slice(5, 7))}.`,
-        value: p.value,
-        title: `${formatDate(p.date)} · ${p.merchant} · ${eur(p.value)}${Math.abs(p.paid - p.value) > 0.005 ? ` (po zľave ${eur(p.paid)})` : ''}`,
+    shopPrices.value.map((p) => ({ label: `${Number(p.date.slice(8, 10))}. ${Number(p.date.slice(5, 7))}.`, value: p.value })),
+);
+const shopChange = computed(() => data.value?.merchants.find((m) => m.merchant === shopName.value)?.changePct ?? null);
+function describe(i: number): string {
+    const p = shopPrices.value[i];
+    return `${formatDate(p.date)}\n${eur(p.value)}${Math.abs(p.paid - p.value) > 0.005 ? `\npo zľave ${eur(p.paid)}` : ''}`;
+}
+
+const months = computed(() =>
+    (data.value?.monthly ?? []).map((m) => ({
+        label: m.label,
+        name: m.label,
+        bars: [{ value: m.spent, color: 'var(--g-accent)', title: eur(m.spent) }],
     })),
 );
-// Porovnáva sa v rámci obchodu (počíta server) — iný obchod nie je zdraženie.
-const priceChange = computed(() => data.value?.priceChangePct ?? null);
-
-const monthlyMax = computed(() => Math.max(1, ...(data.value?.monthly.map((m) => m.spent) ?? [1])));
+const all = ref(false);
 const hasMonthly = computed(() => (data.value?.monthly.filter((m) => m.spent > 0).length ?? 0) > 1);
 
 const interval = computed(() => {
@@ -91,186 +109,113 @@ const interval = computed(() => {
 </script>
 
 <template>
-    <Modal :title="name" @close="emit('close')">
-        <div v-if="loading" style="padding: 30px; text-align: center; color: #b0b2bd; font-weight: 600">Načítavam…</div>
-        <div v-else-if="failed || !data" style="padding: 30px; text-align: center; color: #b0b2bd; font-weight: 600">
-            Položku sa nepodarilo načítať.
-        </div>
-
+    <Modal wide :title="name" @close="emit('close')">
+        <p v-if="loading" class="g-note wait">Načítavam…</p>
+        <p v-else-if="failed || !data" class="g-note wait">Položku sa nepodarilo načítať.</p>
         <template v-else>
-            <div style="font-size: 12.5px; color: #9a9cab; font-weight: 600; margin: -12px 0 16px">
-                {{ data.categoryLabel }}<template v-if="data.firstDate"> · od {{ formatDate(data.firstDate) }}</template>
-            </div>
-
-            <!-- Čísla za celú históriu -->
-            <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px">
-                <div style="flex: 1; min-width: 96px; padding: 12px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2">
-                    <div style="font-size: 10.5px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Minuté spolu</div>
-                    <div class="font-display" style="font-size: 18px; font-weight: 800; margin-top: 3px">{{ eur(data.spent) }}</div>
-                    <div style="font-size: 11px; color: #9a9cab; font-weight: 600; margin-top: 2px">
-                        {{ qty(data.quantity) }} {{ unit }} · {{ data.purchases }}×
-                    </div>
+            <p class="g-note">
+                {{ data.categoryLabel }}<template v-if="data.firstDate">, od {{ formatDate(data.firstDate) }}</template>
+            </p>
+            <p class="g-hero" style="margin-top: 10px">{{ eur(data.spent) }}</p>
+            <p class="g-note">{{ qty(data.quantity) }} {{ unit }} v {{ data.purchases }} nákupoch</p>
+            <div class="g-stats" style="margin-top: 16px">
+                <div>
+                    <p>Priemerne za {{ unit }}</p>
+                    <p class="v">{{ data.averagePrice !== null ? eur(data.averagePrice) : '—' }}</p>
                 </div>
-                <div style="flex: 1; min-width: 96px; padding: 12px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2">
-                    <div style="font-size: 10.5px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Priemerná cena</div>
-                    <div class="font-display" style="font-size: 18px; font-weight: 800; margin-top: 3px">
-                        {{ data.averagePrice !== null ? eur(data.averagePrice) : '—' }}
-                    </div>
-                    <div style="font-size: 11px; color: #9a9cab; font-weight: 600; margin-top: 2px">za {{ unit }}, po zľavách</div>
+                <div v-if="interval">
+                    <p>Ako často</p>
+                    <p class="v">{{ interval }}</p>
                 </div>
-                <div
-                    v-if="data.yearly !== null"
-                    style="flex: 1; min-width: 96px; padding: 12px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2"
-                >
-                    <div style="font-size: 10.5px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Ročne asi</div>
-                    <div class="font-display" style="font-size: 18px; font-weight: 800; margin-top: 3px" :style="{ color: primary }">
-                        {{ eur(data.yearly) }}
-                    </div>
-                    <div style="font-size: 11px; color: #9a9cab; font-weight: 600; margin-top: 2px">{{ interval }}</div>
-                </div>
-                <div
-                    v-else-if="interval"
-                    style="flex: 1; min-width: 96px; padding: 12px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2"
-                >
-                    <div style="font-size: 10.5px; font-weight: 700; color: #9a9cab; text-transform: uppercase">Ako často</div>
-                    <div class="font-display" style="font-size: 16px; font-weight: 800; margin-top: 5px">{{ interval }}</div>
+                <div v-if="data.yearly !== null">
+                    <p>Ročne asi</p>
+                    <p class="v">{{ eur(data.yearly) }}</p>
                 </div>
             </div>
 
-            <!-- Cena v čase -->
-            <template v-if="pricePoints.length > 1">
-                <div style="display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px">
-                    <div style="font-size: 13px; font-weight: 700; color: #6a6c7a">Cena za {{ unit }} v čase</div>
-                    <div
-                        v-if="priceChange !== null && Math.abs(priceChange) >= 0.5"
-                        style="font-size: 12px; font-weight: 800"
-                        :style="{ color: priceChange > 0 ? '#e8544e' : '#2ba35a' }"
-                    >
-                        {{ priceChange > 0 ? '▲' : '▼' }} {{ num(Math.abs(priceChange), Math.abs(priceChange) >= 10 ? 0 : 1) }} % v tom istom obchode
-                    </div>
+            <template v-if="shopName">
+                <div class="g-head part">
+                    <h2>Cena za {{ unit }}</h2>
+                    <span v-if="shopChange !== null && Math.abs(shopChange) >= 0.5" :class="shopChange > 0 ? 'g-bad' : 'g-good'">
+                        {{ shopChange > 0 ? 'zdraželo o' : 'zlacnelo o' }} {{ pct(shopChange) }}
+                    </span>
                 </div>
-                <div style="margin-bottom: 20px">
-                    <LineChart :points="pricePoints" :color="primary" :height="130" :fmt="(n: number) => eur(n)" />
+                <div v-if="shops.length > 1" class="g-chips" style="margin: 10px 0 6px">
+                    <button v-for="[s] in shops" :key="s" type="button" class="g-chip" :class="{ on: s === shopName }" @click="shop = s">
+                        {{ s }}
+                    </button>
                 </div>
+                <TimeChart :points="pricePoints" :height="180" :name="'Cena v obchode ' + shopName" :describe="describe" />
             </template>
 
-            <!-- Útrata po mesiacoch -->
             <template v-if="hasMonthly">
-                <div style="font-size: 13px; font-weight: 700; color: #6a6c7a; margin-bottom: 10px">Útrata po mesiacoch</div>
-                <div style="display: flex; align-items: flex-end; gap: 5px; height: 80px; margin-bottom: 20px">
-                    <div
-                        v-for="m in data.monthly"
-                        :key="m.month"
-                        style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; height: 100%; justify-content: flex-end"
-                    >
-                        <div
-                            :title="eur(m.spent)"
-                            :style="{
-                                width: '100%',
-                                maxWidth: '18px',
-                                height: (m.spent / monthlyMax) * 100 + '%',
-                                minHeight: m.spent > 0 ? '3px' : '0',
-                                background: primary,
-                                borderRadius: '4px 4px 0 0',
-                            }"
-                        ></div>
-                        <div style="font-size: 9px; font-weight: 700; white-space: nowrap; color: #9a9cab">{{ m.label }}</div>
-                    </div>
-                </div>
+                <h3 class="g-h2 part">Útrata po mesiacoch</h3>
+                <MonthlyBars style="margin-top: 12px" :items="months" :height="110" :bar-max="26" />
             </template>
 
-            <!-- Kde je najlacnejšia -->
             <template v-if="data.merchants.length > 1">
-                <div style="font-size: 13px; font-weight: 700; color: #6a6c7a; margin-bottom: 8px">Obchody</div>
-                <div style="margin-bottom: 20px">
-                    <div
-                        v-for="(m, i) in data.merchants"
-                        :key="m.merchant"
-                        style="display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; margin-bottom: 6px"
-                        :style="{ background: i === 0 ? '#eefaf1' : '#faf9f5' }"
-                    >
-                        <div style="flex: 1; min-width: 0">
-                            <div style="font-size: 13.5px; font-weight: 700">
-                                {{ m.merchant }}
-                                <span v-if="i === 0" style="font-size: 10.5px; font-weight: 800; color: #2ba35a; margin-left: 4px">NAJLACNEJŠIE</span>
-                            </div>
-                            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">
-                                {{ m.purchases }}× · najnižšie {{ eur(m.lowestPrice) }}
-                                <span
-                                    v-if="m.changePct !== null && Math.abs(m.changePct) >= 0.5"
-                                    :style="{ color: m.changePct > 0 ? '#e8544e' : '#2ba35a' }"
-                                >
-                                    · {{ m.changePct > 0 ? 'zdraželo o' : 'zlacnelo o' }}
-                                    {{ num(Math.abs(m.changePct), Math.abs(m.changePct) >= 10 ? 0 : 1) }} %
-                                </span>
-                            </div>
-                        </div>
-                        <div style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(m.averagePrice) }} / {{ unit }}</div>
+                <h3 class="g-h2 part">Kde vychádza lacnejšie</h3>
+                <div class="rows">
+                    <div v-for="(m, i) in data.merchants" :key="m.merchant" class="g-row">
+                        <span class="grow">
+                            <span class="name">{{ m.merchant }} <span v-if="i === 0" class="g-pill good">najlacnejšie</span></span>
+                            <span class="sub">{{ m.purchases }}×, najnižšie {{ eur(m.lowestPrice) }}</span>
+                        </span>
+                        <span class="sum">{{ eur(m.averagePrice) }}</span>
                     </div>
                 </div>
             </template>
 
-            <!-- Nákupy -->
-            <div style="font-size: 13px; font-weight: 700; color: #6a6c7a; margin-bottom: 8px">
-                Nákupy <span style="color: #b0b2bd; font-weight: 600">({{ data.history.length }})</span>
-            </div>
-            <div style="display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; margin-bottom: 18px">
-                <div
-                    v-for="(h, i) in data.history"
-                    :key="i"
-                    style="display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 11px"
-                    :style="{ opacity: h.returned >= h.quantity && h.quantity > 0 ? 0.55 : 1 }"
-                >
-                    <div style="flex: 1; min-width: 0">
-                        <div style="font-size: 13.5px; font-weight: 700">{{ formatDate(h.date) }} · {{ h.merchant || 'Neznámy obchod' }}</div>
-                        <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600">
-                            {{ qty(h.quantity) }} {{ h.unit ?? 'ks' }} × {{ eur(h.unit_price) }}
-                            <span v-if="h.discount > 0" style="color: #2ba35a"> · zľava {{ eur(h.discount) }}</span>
-                            <span v-if="h.returned > 0" style="color: #a06a1e"> · vrátené {{ qty(h.returned) }}</span>
-                        </div>
-                    </div>
-                    <div style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(h.total) }}</div>
+            <h3 class="g-h2 part">Nákupy</h3>
+            <div class="rows">
+                <div v-for="(h, i) in all ? data.history : data.history.slice(0, 6)" :key="i" class="g-row">
+                    <span class="grow">
+                        <span class="name">{{ formatDate(h.date) }}</span>
+                        <span class="sub">
+                            {{ h.merchant || 'Neznámy obchod' }}, {{ qty(h.quantity) }} {{ h.unit ?? 'ks' }} po {{ eur(h.unit_price)
+                            }}<template v-if="h.discount > 0">, zľava {{ eur(h.discount) }}</template
+                            ><template v-if="h.returned > 0">, vrátené {{ qty(h.returned) }}</template>
+                        </span>
+                    </span>
+                    <span class="sum">{{ eur(h.total) }}</span>
                     <a
                         :href="`/receipts/${h.receipt_id}/file`"
                         target="_blank"
                         rel="noopener"
-                        style="
-                            width: 30px;
-                            height: 30px;
-                            border-radius: 9px;
-                            background: #f1efe8;
-                            color: #61637a;
-                            display: flex;
-                            align-items: center;
-                            justify-content: center;
-                            flex-shrink: 0;
-                        "
+                        class="g-icon-btn"
                         :title="h.is_image ? 'Otvoriť fotku dokladu' : 'Otvoriť doklad (PDF)'"
                     >
-                        <svg
-                            width="15"
-                            height="15"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2.2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        >
-                            <path d="M5 3v18l2.5-1.5L10 21l2-1.5 2 1.5 2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5z" />
-                            <path d="M9 9h6M9 13h6" />
-                        </svg>
+                        <ReceiptText :size="16" />
                     </a>
                 </div>
             </div>
+            <button v-if="data.history.length > 6 && !all" type="button" class="g-note g-textlink" style="margin-top: 8px" @click="all = true">
+                Zobraziť všetky ({{ data.history.length }})
+            </button>
         </template>
-
-        <button
-            type="button"
-            style="width: 100%; font-weight: 800; font-size: 14px; padding: 15px 10px; border-radius: 14px; background: #f1efe8; color: #61637a"
-            @click="emit('close')"
-        >
-            Zavrieť
-        </button>
     </Modal>
 </template>
+
+<style scoped>
+.wait {
+    padding: 40px 0;
+    text-align: center;
+}
+.v {
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.part {
+    margin-top: 26px;
+}
+.rows {
+    margin: 6px -10px 0;
+}
+.grow > span {
+    display: block;
+}
+.g-pill {
+    margin-left: 5px;
+}
+</style>

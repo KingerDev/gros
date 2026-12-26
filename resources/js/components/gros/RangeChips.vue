@@ -15,8 +15,8 @@ const { primary } = useGros();
             v-for="r in CHART_RANGES"
             :key="r.months"
             type="button"
-            style="padding: 5px 11px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer"
-            :style="active === r.months ? { color: '#fff', background: primary } : { color: '#61637a', background: '#f1efe8' }"
+            style="padding: 5px 11px; border-radius: 9px; font-size: 12px; font-weight: 600; cursor: pointer"
+            :style="active === r.months ? { color: '#fff', background: primary } : { color: 'var(--g-ink-2)', background: 'var(--g-track)' }"
             @click="emit('select', r.months)"
         >
             {{ r.label }}

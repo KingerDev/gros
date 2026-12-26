@@ -64,6 +64,53 @@ class DashboardTest extends TestCase
         );
     }
 
+    public function test_monthly_columns_match_the_figures_of_the_same_month()
+    {
+        $this->travelTo('2026-12-20');
+        $user = User::factory()->create();
+        $this->actingAs($user);
+        $account = $user->accounts()->create(['name' => 'Účet', 'type' => 'bank', 'balance' => 0]);
+        $food = $user->categories()->create(['name' => 'Jedlo', 'type' => 'expense', 'color' => '#f00']);
+        $savings = $user->categories()->create(['name' => 'ETF', 'type' => 'expense', 'color' => '#0f0', 'is_savings' => true]);
+
+        $add = fn (string $type, float $amount, string $date, ?int $category = null, float $refunded = 0) => $user->transactions()->create([
+            'account_id' => $account->id, 'type' => $type, 'amount' => $amount, 'category_id' => $category, 'date' => $date,
+        ])->forceFill(['refunded_amount' => $refunded])->save();
+        $add('income', 2_000, '2026-11-05');
+        $add('expense', 300, '2026-11-10', $food->id, 50);
+        $add('expense', 500, '2026-11-12', $savings->id); // vklad do portfólia nie je výdavok
+        $add('expense', 40, '2026-12-31', $food->id);
+
+        $this->get('/dashboard?period=month&ref=2026-11')->assertInertia(fn (Assert $page) => $page
+            ->where('stats.income', 2_000)
+            ->where('stats.expense', 250)
+            ->has('flow', 6)
+            ->where('flow.0.ym', '2026-07')
+            ->where('flow.4.ym', '2026-11')
+            ->where('flow.4.income', 2_000)
+            ->where('flow.4.expense', 250)
+            ->where('flow.5.expense', 40)
+        );
+    }
+
+    public function test_monthly_columns_follow_an_older_month()
+    {
+        $this->travelTo('2026-12-20');
+        $this->actingAs(User::factory()->create());
+
+        $this->get('/dashboard?period=month&ref=2025-03')->assertInertia(fn (Assert $page) => $page
+            ->where('flow.0.ym', '2025-01')
+            ->where('flow.2.ym', '2025-03')
+            ->where('flow.5.ym', '2025-06')
+        );
+        // iný mesiac z toho istého okna stĺpce neposunie
+        $this->get('/dashboard?period=month&ref=2025-06')->assertInertia(fn (Assert $page) => $page->where('flow.0.ym', '2025-01'));
+        $this->get('/dashboard?period=month&ref=2027-01')->assertInertia(fn (Assert $page) => $page->where('flow.5.ym', '2027-01'));
+        $this->get('/dashboard?period=year&ref=2026')->assertInertia(fn (Assert $page) => $page
+            ->where('flow.5.ym', '2026-12')
+        );
+    }
+
     public function test_yearly_view_lives_in_analytics()
     {
         $this->actingAs(User::factory()->create());

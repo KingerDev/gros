@@ -1,127 +1,85 @@
 <script setup lang="ts">
-import InputError from '@/components/InputError.vue';
-import AppLayout from '@/layouts/AppLayout.vue';
-import SettingsLayout from '@/layouts/settings/Layout.vue';
-import { TransitionRoot } from '@headlessui/vue';
+import Field from '@/components/gros/Field.vue';
+import GrosLayout from '@/layouts/GrosLayout.vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
 
-import HeadingSmall from '@/components/HeadingSmall.vue';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { type BreadcrumbItem } from '@/types';
+defineProps<{ hasPassword: boolean }>();
 
-interface Props {
-    className?: string;
-}
+const current = ref<InstanceType<typeof Field> | null>(null);
+const next = ref<InstanceType<typeof Field> | null>(null);
 
-defineProps<Props>();
-
-const breadcrumbItems: BreadcrumbItem[] = [
-    {
-        title: 'Password settings',
-        href: '/settings/password',
-    },
-];
-
-const passwordInput = ref<HTMLInputElement>();
-const currentPasswordInput = ref<HTMLInputElement>();
-
-const form = useForm({
-    current_password: '',
-    password: '',
-    password_confirmation: '',
-});
-
-const updatePassword = () => {
+const form = useForm({ current_password: '', password: '', password_confirmation: '' });
+const save = () =>
     form.put(route('password.update'), {
         preserveScroll: true,
         onSuccess: () => form.reset(),
-        onError: (errors: any) => {
+        onError: (errors) => {
             if (errors.password) {
                 form.reset('password', 'password_confirmation');
-                if (passwordInput.value instanceof HTMLInputElement) {
-                    passwordInput.value.focus();
-                }
+                next.value?.focus();
             }
-
             if (errors.current_password) {
                 form.reset('current_password');
-                if (currentPasswordInput.value instanceof HTMLInputElement) {
-                    currentPasswordInput.value.focus();
-                }
+                current.value?.focus();
             }
         },
     });
-};
 </script>
 
 <template>
-    <AppLayout :breadcrumbs="breadcrumbItems">
-        <Head title="Profile settings" />
-
-        <SettingsLayout>
-            <div class="space-y-6">
-                <HeadingSmall title="Update password" description="Ensure your account is using a long, random password to stay secure" />
-
-                <form @submit.prevent="updatePassword" class="space-y-6">
-                    <div class="grid gap-2">
-                        <Label for="current_password">Current Password</Label>
-                        <Input
-                            id="current_password"
-                            ref="currentPasswordInput"
-                            v-model="form.current_password"
-                            type="password"
-                            class="mt-1 block w-full"
-                            autocomplete="current-password"
-                            placeholder="Current password"
-                        />
-                        <InputError :message="form.errors.current_password" />
-                    </div>
-
-                    <div class="grid gap-2">
-                        <Label for="password">New password</Label>
-                        <Input
-                            id="password"
-                            ref="passwordInput"
-                            v-model="form.password"
-                            type="password"
-                            class="mt-1 block w-full"
-                            autocomplete="new-password"
-                            placeholder="New password"
-                        />
-                        <InputError :message="form.errors.password" />
-                    </div>
-
-                    <div class="grid gap-2">
-                        <Label for="password_confirmation">Confirm password</Label>
-                        <Input
-                            id="password_confirmation"
-                            v-model="form.password_confirmation"
-                            type="password"
-                            class="mt-1 block w-full"
-                            autocomplete="new-password"
-                            placeholder="Confirm password"
-                        />
-                        <InputError :message="form.errors.password_confirmation" />
-                    </div>
-
-                    <div class="flex items-center gap-4">
-                        <Button :disabled="form.processing">Save password</Button>
-
-                        <TransitionRoot
-                            :show="form.recentlySuccessful"
-                            enter="transition ease-in-out"
-                            enter-from="opacity-0"
-                            leave="transition ease-in-out"
-                            leave-to="opacity-0"
-                        >
-                            <p class="text-sm text-neutral-600">Saved</p>
-                        </TransitionRoot>
-                    </div>
-                </form>
-            </div>
-        </SettingsLayout>
-    </AppLayout>
+    <Head title="Heslo" />
+    <GrosLayout title="Heslo" subtitle="Zmena hesla odhlási všetky ostatné zariadenia">
+        <div class="g-page gros-rise">
+            <form class="g-card" @submit.prevent="save">
+                <p v-if="!hasPassword" class="g-note">Účet zatiaľ heslo nemá, prihlasuješ sa cez Apple. Tu si ho môžeš pridať.</p>
+                <Field
+                    v-else
+                    ref="current"
+                    v-model="form.current_password"
+                    label="Terajšie heslo"
+                    type="password"
+                    required
+                    autocomplete="current-password"
+                    :error="form.errors.current_password"
+                />
+                <Field
+                    ref="next"
+                    v-model="form.password"
+                    label="Nové heslo"
+                    type="password"
+                    required
+                    autocomplete="new-password"
+                    :error="form.errors.password"
+                />
+                <Field
+                    v-model="form.password_confirmation"
+                    label="Nové heslo ešte raz"
+                    type="password"
+                    required
+                    autocomplete="new-password"
+                    :error="form.errors.password_confirmation"
+                />
+                <div class="row">
+                    <button type="submit" class="g-btn primary" :disabled="form.processing">
+                        {{ hasPassword ? 'Zmeniť heslo' : 'Nastaviť heslo' }}
+                    </button>
+                    <span v-if="form.recentlySuccessful" class="g-note g-good" role="status">Heslo je zmenené</span>
+                </div>
+            </form>
+        </div>
+    </GrosLayout>
 </template>
+
+<style scoped>
+form {
+    display: grid;
+    max-width: 620px;
+    gap: 14px;
+}
+.row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+</style>

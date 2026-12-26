@@ -152,11 +152,11 @@ export const GOAL_TYPES: Record<string, { label: string; unit: string; dir: 'min
 };
 
 export const RESOLUTION_STATUS: Record<ResolutionStatus, { label: string; color: string; bg: string }> = {
-    done: { label: 'Splnené', color: '#1e8449', bg: '#e6f7ec' },
-    on_track: { label: 'Na dobrej ceste', color: '#1f6fb2', bg: '#e6f0fb' },
-    behind: { label: 'Zaostáva', color: '#b46b00', bg: '#fff4e0' },
-    failed: { label: 'Nesplnené', color: '#c0392b', bg: '#fdeaea' },
-    unknown: { label: 'Bez dát', color: '#6b6d7b', bg: '#f1f0ec' },
+    done: { label: 'Splnené', color: 'var(--g-good)', bg: 'var(--g-good-bg)' },
+    on_track: { label: 'Na dobrej ceste', color: 'var(--g-info)', bg: 'var(--g-info-bg)' },
+    behind: { label: 'Zaostáva', color: 'var(--g-warn)', bg: 'var(--g-warn-bg)' },
+    failed: { label: 'Nesplnené', color: 'var(--g-bad)', bg: 'var(--g-bad-bg)' },
+    unknown: { label: 'Bez dát', color: 'var(--g-ink-2)', bg: 'var(--g-track)' },
 };
 
 /** Odseky textu z analýzy (oddelené prázdnym riadkom). */
@@ -303,7 +303,9 @@ export async function renderSummaryImage(opts: {
     ctx.fillText('groš · môj rok v číslach', 90, H - 80);
     ctx.globalAlpha = 1;
 
-    return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Obrázok sa nepodarilo vytvoriť'))), 'image/png'));
+    return new Promise((resolve, reject) =>
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Obrázok sa nepodarilo vytvoriť'))), 'image/png'),
+    );
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string) {

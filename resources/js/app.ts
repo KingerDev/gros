@@ -5,7 +5,7 @@ import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import type { DefineComponent } from 'vue';
 import { createApp, h } from 'vue';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
-import { initializeTheme } from './composables/useAppearance';
+import './composables/useTone';
 
 // Extend ImportMeta interface for Vite...
 declare module 'vite/client' {
@@ -32,9 +32,6 @@ createInertiaApp({
             .mount(el);
     },
     progress: {
-        color: '#4B5563',
+        color: '#8f86ff',
     },
 });
-
-// This will set light / dark mode on page load...
-initializeTheme();

@@ -28,7 +28,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { eur, primary, primarySoft, catName, catColor, catGlyph, hexToRgba, formatDate } = useGros();
+const { eur, catName, catColor, catGlyph, hexToRgba, formatDate, inkOf, tintOf } = useGros();
 
 const from = ref(props.from ?? props.event.starts_on);
 const to = ref(props.to ?? props.event.ends_on);
@@ -133,7 +133,7 @@ function save() {
 
 <template>
     <Modal title="Transakcie udalosti" @close="emit('close')">
-        <div style="font-size: 12.5px; color: #8a8c9a; font-weight: 600; line-height: 1.55; margin-bottom: 14px">
+        <div style="font-size: 12.5px; color: var(--g-ink-3); font-weight: 500; line-height: 1.55; margin-bottom: 14px">
             Zaškrtnuté výdavky budú patriť do „{{ event.name }}". Nájom či predplatné, ktoré s ňou nesúvisia, odškrtni.
         </div>
 
@@ -148,12 +148,12 @@ function save() {
             </div>
         </div>
         <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px">
-            <span style="font-size: 11.5px; font-weight: 700; color: #9a9cab; align-self: center">Platené vopred?</span>
+            <span style="font-size: 11.5px; font-weight: 500; color: var(--g-ink-3); align-self: center">Platené vopred?</span>
             <button
                 v-for="d in [30, 90]"
                 :key="d"
                 type="button"
-                style="font-size: 11.5px; font-weight: 700; padding: 6px 10px; border-radius: 9px; background: #f1efe8; color: #61637a"
+                style="font-size: 11.5px; font-weight: 600; padding: 6px 10px; border-radius: 9px; background: var(--g-track); color: var(--g-ink-2)"
                 @click="widenBefore(d)"
             >
                 + {{ d }} dní pred
@@ -168,8 +168,8 @@ function save() {
                 justify-content: space-between;
                 align-items: center;
                 font-size: 12px;
-                font-weight: 700;
-                color: #8a8c9a;
+                font-weight: 500;
+                color: var(--g-ink-3);
                 margin-bottom: 8px;
             "
         >
@@ -180,7 +180,7 @@ function save() {
             </span>
         </div>
 
-        <div style="max-height: 46vh; overflow-y: auto; border-radius: 14px; background: #faf9f5; padding: 4px; margin-bottom: 16px">
+        <div style="max-height: 46vh; overflow-y: auto; border-radius: 14px; background: var(--g-raise); padding: 4px; margin-bottom: 16px">
             <button
                 v-for="t in visible"
                 :key="t.id"
@@ -198,9 +198,12 @@ function save() {
                         display: flex;
                         align-items: center;
                         justify-content: center;
-                        border: 1.5px solid #d7d4c8;
+                        border: 1.5px solid var(--g-line-2);
                     "
-                    :style="{ background: checked.has(t.id) ? event.color : '#fff', borderColor: checked.has(t.id) ? event.color : '#d7d4c8' }"
+                    :style="{
+                        background: checked.has(t.id) ? event.color : 'var(--g-card)',
+                        borderColor: checked.has(t.id) ? event.color : 'var(--g-line-2)',
+                    }"
                 >
                     <svg
                         v-if="checked.has(t.id)"
@@ -208,7 +211,7 @@ function save() {
                         height="12"
                         viewBox="0 0 24 24"
                         fill="none"
-                        stroke="#fff"
+                        stroke="var(--g-card)"
                         stroke-width="3.4"
                         stroke-linecap="round"
                         stroke-linejoin="round"
@@ -225,40 +228,37 @@ function save() {
                         align-items: center;
                         justify-content: center;
                         font-size: 13px;
-                        font-weight: 800;
+                        font-weight: 600;
                         flex-shrink: 0;
                     "
-                    :style="{ background: hexToRgba(catColor(t.category_id), 0.14), color: catColor(t.category_id) }"
+                    :style="{ background: tintOf(catColor(t.category_id)), color: inkOf(catColor(t.category_id)) }"
                     >{{ catGlyph(t.category_id) }}</span
                 >
                 <span style="flex: 1; min-width: 0">
-                    <span style="display: block; font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                    <span style="display: block; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
                         {{ t.note || catName(t.category_id) }}
                     </span>
-                    <span style="display: block; font-size: 11px; color: #9a9cab; font-weight: 600">
+                    <span style="display: block; font-size: 11px; color: var(--g-ink-3); font-weight: 500">
                         {{ formatDate(t.date) }} · {{ catName(t.category_id) }}<template v-if="!t.in_range"> · mimo dní udalosti</template>
                     </span>
                     <span
                         v-if="t.event"
-                        style="display: inline-block; font-size: 10.5px; font-weight: 800; padding: 2px 6px; border-radius: 6px; margin-top: 3px"
-                        :style="{ background: hexToRgba(t.event.color, 0.14), color: t.event.color }"
+                        style="display: inline-block; font-size: 10.5px; font-weight: 600; padding: 2px 6px; border-radius: 6px; margin-top: 3px"
+                        :style="{ background: tintOf(t.event.color), color: inkOf(t.event.color) }"
                         >{{ t.event.icon }} {{ t.event.name }} — presunie sa</span
                     >
                 </span>
-                <span style="font-size: 13.5px; font-weight: 800; white-space: nowrap">{{ eur(Number(t.amount)) }}</span>
+                <span style="font-size: 13.5px; font-weight: 600; white-space: nowrap">{{ eur(Number(t.amount)) }}</span>
             </button>
-            <div v-if="!loading && !visible.length" style="padding: 26px 10px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 13px">
+            <div
+                v-if="!loading && !visible.length"
+                style="padding: 26px 10px; text-align: center; color: var(--g-ink-4); font-weight: 500; font-size: 13px"
+            >
                 V tomto rozsahu nie sú žiadne výdavky.
             </div>
         </div>
 
-        <button
-            type="button"
-            style="width: 100%; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-            :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}`, opacity: saving || !dirty ? 0.6 : 1 }"
-            :disabled="saving || !dirty"
-            @click="save"
-        >
+        <button type="button" class="gros-submit" :disabled="saving || !dirty" @click="save">
             Uložiť · {{ selectedCount }} vybraných za {{ eur(selectedSum) }}
         </button>
     </Modal>

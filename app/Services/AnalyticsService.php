@@ -120,6 +120,57 @@ class AnalyticsService
     }
 
     /**
+     * Príjmy a výdavky posledných N mesiacov s rovnakou definíciou ako summary(),
+     * aby stĺpec na prehľade sedel so súčtom za ten mesiac (monthlySeries() má
+     * výdavky aj s vkladmi do portfólia). Pre starší zvolený mesiac sa okno
+     * posúva o celé N-tice, aby stĺpce pri vyberaní mesiaca nemenili miesto.
+     *
+     * @return Collection<int, array{ym: string, label: string, income: float, expense: float, events: float, net: float}>
+     */
+    public function monthlyTotals(User $user, Period $period, int $months = 6): Collection
+    {
+        $end = CarbonImmutable::today()->startOfMonth();
+        if ($period->key === 'month' && $period->from) {
+            $back = ($end->year - $period->from->year) * 12 + $end->month - $period->from->month;
+            // mesiac v budúcnosti (dopredu zapísané platby) je v okne posledný
+            $end = $end->subMonths($back < 0 ? $back : intdiv($back, $months) * $months);
+        }
+        $start = $end->subMonths($months - 1);
+
+        $rows = $this->classifier->excludeSavings($user->transactions()->analyzed()->where('type', '!=', 'transfer'), $user)
+            ->where('date', '>=', $start->toDateString())
+            ->where('date', '<', $end->addMonth()->toDateString())
+            ->selectRaw(Transaction::yearMonth().' as ym, type, sum(amount) as gross, '.Transaction::netSum('net'))
+            ->groupBy('ym', 'type')
+            ->get();
+
+        $events = $user->transactions()->analyzed()
+            ->where('type', 'expense')
+            ->whereNotNull('event_id')
+            ->where('date', '>=', $start->toDateString())
+            ->selectRaw(Transaction::yearMonth().' as ym, '.Transaction::netSum('amount'))
+            ->groupBy('ym')
+            ->pluck('amount', 'ym');
+
+        return collect(range(0, $months - 1))->map(function (int $i) use ($start, $rows, $events) {
+            $m = $start->addMonths($i);
+            $of = fn (string $type) => $rows->first(fn ($r) => $r->ym === $m->format('Y-m') && $r->type === $type);
+
+            $income = (float) ($of('income')?->gross ?? 0);
+            $expense = (float) ($of('expense')?->net ?? 0);
+
+            return [
+                'ym' => $m->format('Y-m'),
+                'label' => $this->shortMonth($m),
+                'income' => $income,
+                'expense' => $expense,
+                'events' => (float) ($events[$m->format('Y-m')] ?? 0),
+                'net' => $income - $expense,
+            ];
+        });
+    }
+
+    /**
      * Detail kategórie: mesačný vývoj (kontext okolo obdobia) a súčty
      * s transakciami za zvolené obdobie — tie isté čísla, aké ukazuje graf.
      * Pri skupine zahŕňa aj jej podkategórie, rovnako ako rozpočet na skupinu.
@@ -179,7 +230,7 @@ class AnalyticsService
     /** Top obchodníci/miesta z poznámok (výdavky) za obdobie. */
     public function topMerchants(User $user, Period $period, int $limit = 12): Collection
     {
-        return $period->apply($user->transactions()->analyzed()->where('type', 'expense')->whereNotNull('note')->where('note', '!=', ''))
+        return $period->apply($this->spending($user)->whereNotNull('note')->where('note', '!=', ''))
             ->selectRaw('TRIM(note) as merchant, '.Transaction::netSum('amount').', count(*) as cnt')
             ->groupBy('merchant')
             ->orderByDesc('amount')
@@ -202,11 +253,11 @@ class AnalyticsService
         }
         $before = ($prev = $target->previous()) ? $this->rangeTotals($user, $prev) : null;
 
-        $top = $target->apply($user->transactions()->analyzed()->where('type', 'expense')->whereNotNull('category_id'))
+        $top = $target->apply($this->spending($user)->whereNotNull('category_id'))
             ->selectRaw('category_id, '.Transaction::netSum('amount'))
             ->groupBy('category_id')->orderByDesc('amount')->first();
 
-        $big = $target->apply($user->transactions()->analyzed()->where('type', 'expense'))
+        $big = $target->apply($this->spending($user))
             ->orderByDesc(Transaction::netExpression())->first();
 
         $pct = fn (float $now, ?float $base) => $base !== null && $base > 0 ? round(($now - $base) / $base * 100, 1) : null;
@@ -258,10 +309,16 @@ class AnalyticsService
         return new Period('month', $m, $m->endOfMonth(), Period::monthLabel($m), $m->format('Y-m'));
     }
 
+    /** Výdavky bez vkladov do portfólia — tá istá definícia, akú má summary(). */
+    protected function spending(User $user)
+    {
+        return $this->classifier->excludeSavings($user->transactions()->analyzed()->where('type', 'expense'), $user);
+    }
+
     /** @return array{income: float, expense: float, net: float, rate: int, count: int} */
     protected function rangeTotals(User $user, Period $period, bool $routineOnly = false): array
     {
-        $query = $user->transactions()->analyzed()->where('type', '!=', 'transfer');
+        $query = $this->classifier->excludeSavings($user->transactions()->analyzed()->where('type', '!=', 'transfer'), $user);
         if ($routineOnly) {
             $query->routine();
         }
@@ -292,8 +349,7 @@ class AnalyticsService
         $today = CarbonImmutable::today();
         $start = $today->startOfMonth()->subMonths($months - 1);
 
-        $rows = $user->transactions()->analyzed()
-            ->where('type', 'expense')
+        $rows = $this->spending($user)
             ->where('date', '>=', $start->toDateString())
             ->get(['amount', 'refunded_amount', 'note', 'date', 'source'])
             ->map(fn ($t) => [
@@ -384,14 +440,14 @@ class AnalyticsService
         }
 
         // Najväčšia kategória obdobia
-        $catRow = $period->apply($user->transactions()->analyzed()->where('type', 'expense')->whereNotNull('category_id'))
+        $catRow = $period->apply($this->spending($user)->whereNotNull('category_id'))
             ->selectRaw('category_id, '.Transaction::netSum('a'))->groupBy('category_id')->orderByDesc('a')->first();
         if ($catRow && ($cat = Category::find($catRow->category_id))) {
             $out[] = ['tone' => 'info', 'text' => __('gros.insights.top_category', ['label' => $label, 'name' => DefaultCategories::displayName($cat->name, app()->getLocale()), 'amount' => $this->eur($catRow->a)])];
         }
 
         // Najväčší jednotlivý výdavok obdobia
-        $big = $period->apply($user->transactions()->analyzed()->where('type', 'expense'))
+        $big = $period->apply($this->spending($user))
             ->orderByDesc(Transaction::netExpression())->first();
         if ($big) {
             $title = $big->note ?: ($big->category ? DefaultCategories::displayName($big->category->name, app()->getLocale()) : __('gros.insights.expense'));

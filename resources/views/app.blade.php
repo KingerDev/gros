@@ -6,6 +6,16 @@
         {{-- potrebné pre POST cez fetch (asistent) — Inertia si inak vystačí s cookie --}}
         <meta name="csrf-token" content="{{ csrf_token() }}">
 
+        {{-- vzhľad skôr než sa čokoľvek vykreslí, aby stránka neblikla v opačnej farbe (useTone.ts) --}}
+        <script>
+            (function () {
+                var tone = 'dark';
+                try { if (localStorage.getItem('gros_tone') === 'light') tone = 'light'; } catch (e) {}
+                document.documentElement.dataset.tone = tone;
+                document.documentElement.classList.toggle('dark', tone === 'dark');
+            })();
+        </script>
+
         <title inertia>{{ config('app.name', 'Laravel') }}</title>
 
         <link rel="preconnect" href="https://fonts.bunny.net">

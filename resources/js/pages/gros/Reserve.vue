@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import Card from '@/components/gros/Card.vue';
+import CoinStacks from '@/components/gros/CoinStacks.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import { addDays, parseDay, today } from '@/lib/days';
 import { Head, Link, router } from '@inertiajs/vue3';
+import { Check } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
 interface Milestone {
@@ -65,7 +67,7 @@ const props = defineProps<{
     essentialIds: number[];
 }>();
 
-const { eur, num, grad, primary, primarySoft, hexToRgba } = useGros();
+const { eur, num, formatDate, inkOf, tintOf } = useGros();
 
 const form = ref({
     months: props.report.profile.months,
@@ -113,22 +115,37 @@ const catName = (id: number) => props.expenseCategories.find((c) => c.id === id)
 const catColor = (id: number) => props.expenseCategories.find((c) => c.id === id)?.color ?? '#94a3b8';
 
 /** Prvý nedosiahnutý míľnik — na ňom sa oplatí sústrediť. */
-const nextMilestone = computed(() => props.report.milestones.find((m) => !m.reached) ?? null);
+// bez zapísaných výdavkov je cieľ nula, a nula nie je splnený cieľ
+const milestones = computed(() =>
+    props.report.milestones.map((m) => ({ ...m, reached: m.reached && m.amount > 0, progress_pct: m.amount > 0 ? m.progress_pct : 0 })),
+);
+const nextMilestone = computed(() => milestones.value.find((m) => !m.reached) ?? null);
 
-const statusTone = computed(() => {
-    const pct = props.report.progress_pct;
-    if (pct >= 100) return { bg: '#e6f7ec', fg: '#2ba35a', label: 'Rezerva je hotová' };
-    if (pct >= 50) return { bg: '#fff6e5', fg: '#b8791a', label: 'Rozostavaná' };
-    return { bg: '#fdeaea', fg: '#c0453f', label: 'Chýba rezerva' };
+// ── Dokedy by peniaze vydržali, keby príjem dnes skončil ────────────────
+const fmtMonth = new Intl.DateTimeFormat('sk-SK', { month: 'long', year: 'numeric' });
+const lastsUntil = computed(() => {
+    const m = props.report.covered_months;
+    if (m === null) return '';
+    return m > 60 ? '' : fmtMonth.format(parseDay(addDays(today(), Math.round(m * 30.44))));
+});
+/** „1 mesiac", „3 mesiace", „5,2 mesiaca", „6 mesiacov" */
+function monthsText(m: number): string {
+    const whole = Math.abs(m - Math.round(m)) < 0.05;
+    return `${num(m, whole ? 0 : 1)} ${!whole ? 'mesiaca' : Math.round(m) === 1 ? 'mesiac' : m > 1 && m < 4.5 ? 'mesiace' : 'mesiacov'}`;
+}
+
+const costs = computed(() => {
+    const e = props.report.expenses;
+    const rows = [
+        ...e.loans.map((l) => ({ key: 'l' + l.name, name: `Splátka: ${l.name}`, amount: l.payment, color: l.color })),
+        ...e.breakdown.map((b) => ({ key: 'c' + b.category_id, name: catName(b.category_id), amount: b.monthly, color: catColor(b.category_id) })),
+    ].sort((a, b) => b.amount - a.amount);
+    const max = Math.max(1, ...rows.map((r) => r.amount));
+    return rows.map((r) => ({ ...r, share: (r.amount / max) * 100 }));
 });
 
 type Source = 'measured' | 'own' | 'assumption';
 const sourceLabel: Record<Source, string> = { measured: 'namerané', own: 'tvoje nastavenie', assumption: 'predpoklad' };
-const sourceStyle: Record<Source, Record<string, string>> = {
-    measured: { background: '#e6f7ec', color: '#2ba35a' },
-    own: { background: '#eef6ff', color: '#2a6ebd' },
-    assumption: { background: '#f1efe8', color: '#8a8c9a' },
-};
 
 /** Každý vstup výpočtu rezervy: hodnota a odkiaľ je. */
 const inputRows = computed(() => {
@@ -165,7 +182,7 @@ const inputRows = computed(() => {
             label: 'Vyňaté z priemeru',
             value: excluded.length ? `${excluded.length}×` : 'nič',
             source: 'measured' as Source,
-            note: excluded.length ? excluded.join(' · ') + '.' : 'Žiadne vklady do portfólia ani jednorazovky.',
+            note: excluded.length ? excluded.join(' · ') : 'Žiadne vklady do portfólia ani jednorazovky.',
         },
         { label: 'Počet mesiacov', value: num(r.months, 1), source: 'own' as Source, note: 'Tvoja voľba; bežné odporúčanie je 3–6.' },
         { label: 'Odložené', value: eur(r.held), source: 'measured' as Source, note: heldNote },
@@ -177,403 +194,373 @@ const inputRows = computed(() => {
         },
     ];
 });
-
-const labelStyle = 'font-size: 12px; font-weight: 700; color: #8a8c9a; margin-bottom: 6px; display: block';
-const inputStyle =
-    'width: 100%; background: #f7f6f2; border: 1.5px solid #eceae2; border-radius: 12px; padding: 11px 13px; font-size: 14.5px; font-weight: 700; color: #20212e; outline: none';
 </script>
 
 <template>
     <Head title="Rezerva" />
-    <GrosLayout title="Rezerva" subtitle="Nevyhnutné výdavky na pár mesiacov bez príjmu">
-        <template #action>
-            <button
-                type="button"
-                style="
-                    display: flex;
-                    align-items: center;
-                    gap: 7px;
-                    color: #fff;
-                    font-weight: 700;
-                    font-size: 14px;
-                    padding: 11px 16px;
-                    border-radius: 13px;
-                    white-space: nowrap;
-                "
-                :style="{ background: primary, boxShadow: `0 6px 14px ${primarySoft}`, opacity: saving ? 0.6 : 1 }"
-                :disabled="saving"
-                @click="save"
-            >
-                {{ saving ? 'Ukladám…' : 'Uložiť' }}
-            </button>
-        </template>
-
-        <div class="gros-rise">
-            <!-- ── Hlavné číslo ────────────────────────────────────────── -->
-            <div style="border-radius: 20px; padding: 26px; color: #fff" :style="{ background: grad, boxShadow: `0 16px 34px ${primarySoft}` }">
-                <div style="font-size: 13px; font-weight: 600; opacity: 0.9">Tvoj cieľ rezervy</div>
-                <div class="font-display" style="font-weight: 800; font-size: 40px; letter-spacing: -1.6px; margin-top: 6px">
-                    {{ eur(report.target) }}
-                </div>
-                <div style="font-size: 13px; font-weight: 600; opacity: 0.9; margin-top: 4px">
-                    {{ num(report.months, 1) }} mes. nevyhnutných výdavkov po {{ eur(report.expenses.essential) }}
-                </div>
-
-                <div style="height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.25); overflow: hidden; margin-top: 18px">
-                    <div style="height: 100%; border-radius: 5px; background: #fff" :style="{ width: report.progress_pct + '%' }"></div>
-                </div>
-
-                <div style="display: flex; flex-wrap: wrap; gap: 24px; margin-top: 16px">
-                    <div>
-                        <div style="font-size: 11.5px; opacity: 0.85; font-weight: 600">Máš odložené</div>
-                        <div style="font-weight: 700; font-size: 17px; margin-top: 2px">{{ eur(report.held) }}</div>
-                    </div>
-                    <div v-if="report.covered_months !== null">
-                        <div style="font-size: 11.5px; opacity: 0.85; font-weight: 600">Vydržíš</div>
-                        <div style="font-weight: 700; font-size: 17px; margin-top: 2px">{{ num(report.covered_months, 1) }} mes.</div>
-                    </div>
-                    <div v-if="report.gap > 0">
-                        <div style="font-size: 11.5px; opacity: 0.85; font-weight: 600">Chýba</div>
-                        <div style="font-weight: 700; font-size: 17px; margin-top: 2px">{{ eur(report.gap) }}</div>
-                    </div>
-                    <div v-else>
-                        <div style="font-size: 11.5px; opacity: 0.85; font-weight: 600">Stav</div>
-                        <div style="font-weight: 700; font-size: 17px; margin-top: 2px">Hotovo ✓</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- ── Míľniky ─────────────────────────────────────────────── -->
-            <Card title="Rezerva sa nestavia naraz" style="margin-top: 14px">
-                <template #right>
-                    <span
-                        style="font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 20px"
-                        :style="{ background: statusTone.bg, color: statusTone.fg }"
-                    >
-                        {{ statusTone.label }}
-                    </span>
-                </template>
-
-                <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px">
-                    <div
-                        v-for="m in report.milestones"
-                        :key="m.key"
-                        style="border-radius: 14px; padding: 15px 17px"
-                        :style="
-                            m.reached
-                                ? { background: '#e6f7ec' }
-                                : nextMilestone?.key === m.key
-                                  ? { background: '#f7f6f2', border: `1.5px solid ${primary}` }
-                                  : { background: '#f7f6f2' }
-                        "
-                    >
-                        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-                            <span style="font-size: 15px">{{ m.reached ? '✅' : nextMilestone?.key === m.key ? '🎯' : '⚪' }}</span>
-                            <span style="font-size: 14px; font-weight: 800">{{ m.label }}</span>
-                            <span class="font-display" style="font-size: 15px; font-weight: 800; margin-left: auto">{{ eur(m.amount) }}</span>
+    <GrosLayout title="Rezerva" subtitle="Ako dlho vydržíš bez príjmu">
+        <div class="g-page gros-rise">
+            <div class="g-grid">
+                <section class="g-card c7">
+                    <template v-if="report.expenses.has_data && report.covered_months !== null">
+                        <p class="g-lead">Bez príjmu vydržíš</p>
+                        <p class="g-hero">{{ monthsText(report.covered_months) }}</p>
+                        <p class="say">
+                            <template v-if="lastsUntil">Keby príjem dnes skončil, na nevyhnutné veci máš do mesiaca {{ lastsUntil }}. </template>
+                            <template v-if="report.gap > 0">
+                                Do cieľa ({{ monthsText(report.months) }}) chýba <b>{{ eur(report.gap) }}</b
+                                >.
+                            </template>
+                            <template v-else>Cieľ ({{ monthsText(report.months) }}) je splnený.</template>
+                        </p>
+                    </template>
+                    <template v-else>
+                        <p class="g-lead">Odložené</p>
+                        <p class="g-hero">{{ eur(report.held) }}</p>
+                        <p class="say">Po prvom celom mesiaci s výdavkami spočítam, na ako dlho to vystačí.</p>
+                    </template>
+                    <CoinStacks class="stacks" :covered="report.covered_months ?? 0" :target="form.months" @pick="setMonths" />
+                    <p class="g-note" style="margin-top: 14px">Jeden stĺpik je mesiac nevyhnutných výdavkov. Klikni na iný a zmeníš cieľ.</p>
+                    <div class="g-stats sums">
+                        <div>
+                            <p>Odložené</p>
+                            <p class="g-figure">{{ eur(report.held) }}</p>
                         </div>
-                        <div v-if="!m.reached" style="height: 7px; border-radius: 4px; background: #eceae2; overflow: hidden; margin-top: 10px">
-                            <div style="height: 100%; border-radius: 4px" :style="{ width: m.progress_pct + '%', background: primary }"></div>
+                        <div>
+                            <p>Cieľ</p>
+                            <p class="g-figure">{{ eur(report.target) }}</p>
                         </div>
-                        <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; line-height: 1.55; margin-top: 8px">
-                            <template v-if="!m.reached">Chýba {{ eur(m.missing) }} · </template>{{ m.note }}
+                        <div>
+                            <p>Jeden mesiac</p>
+                            <p class="g-figure">{{ eur(report.expenses.essential) }}</p>
                         </div>
                     </div>
-                </div>
-            </Card>
+                </section>
 
-            <!-- ── Koľko mesiacov ──────────────────────────────────────── -->
-            <Card title="Koľko mesiacov" style="margin-top: 14px">
-                <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px">
-                    <button
-                        v-for="m in [3, 4, 5, 6]"
-                        :key="m"
-                        type="button"
-                        style="font-size: 13px; font-weight: 800; padding: 9px 16px; border-radius: 11px"
-                        :style="form.months === m ? { background: primary, color: '#fff' } : { background: '#f7f6f2', color: '#6a6c7a' }"
-                        @click="setMonths(m)"
-                    >
-                        {{ m }} mes.
-                    </button>
-                </div>
-                <div style="font-size: 12px; color: #8a8c9a; font-weight: 600; line-height: 1.65; margin-top: 12px">
-                    Bežné odporúčanie je 3–6 mesiacov. Bližšie k <b>3</b>, keď máš istú prácu, nárok na dávku v nezamestnanosti a v domácnosti sú dva
-                    príjmy. Bližšie k <b>6</b> (aj viac), keď máš živnosť alebo nepravidelný príjem, si na príjme sám alebo od teba niekto závisí.
-                    Rozhodnutie je tvoje — appka len zráta sumu. <br /><br />
-                    <b>Študent na brigáde:</b> na dohode o brigádnickej práci študentov sa poistenie v nezamestnanosti neplatí, takže nárok na dávku
-                    nevzniká. Brigáda sa ale zvyčajne nahradí za pár týždňov a nevyhnutné výdavky bez bývania sú nízke — 3 mesiace väčšinou stačia.
-                    Viac bude treba až po škole, keď pribudne nájom.
-                </div>
-            </Card>
-
-            <!-- ── Čo počítame ako nevyhnutné ──────────────────────────── -->
-            <Card title="Čo sa ráta ako nevyhnutné" style="margin-top: 14px">
-                <template #right>
-                    <span style="font-size: 12px; font-weight: 600; color: #9a9cab">priemer za {{ report.expenses.months_counted }} mes.</span>
-                </template>
-
-                <div style="display: flex; flex-wrap: wrap; gap: 22px; margin-top: 16px">
-                    <div>
-                        <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Nevyhnutné</div>
-                        <div class="font-display" style="font-weight: 800; font-size: 22px; margin-top: 3px">
-                            {{ eur(report.expenses.essential) }}
-                        </div>
-                    </div>
-                    <div>
-                        <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Celkové výdavky</div>
-                        <div class="font-display" style="font-weight: 800; font-size: 22px; margin-top: 3px; color: #6a6c7a">
-                            {{ eur(report.expenses.total) }}
-                        </div>
-                    </div>
-                    <div v-if="report.expenses.essential_share !== null">
-                        <div style="font-size: 11.5px; font-weight: 700; color: #8a8c9a">Podiel nevyhnutných</div>
-                        <div class="font-display" style="font-weight: 800; font-size: 22px; margin-top: 3px">
-                            {{ num(report.expenses.essential_share, 0) }} %
-                        </div>
-                    </div>
-                </div>
-
-                <div
-                    v-if="report.expenses.savings_excluded > 0"
-                    style="
-                        display: flex;
-                        align-items: center;
-                        gap: 9px;
-                        background: #eef6ff;
-                        border-radius: 13px;
-                        padding: 12px 15px;
-                        margin-top: 14px;
-                    "
-                >
-                    <span style="font-size: 15px">ℹ️</span>
-                    <span style="font-size: 12.5px; font-weight: 600; color: #2a6ebd; line-height: 1.55">
-                        Z výdavkov sme vyňali {{ eur(report.expenses.savings_excluded) }}/mes. v kategórii Investície — to je sporenie, nie spotreba.
-                        V kríze tie peniaze jednoducho prestaneš posielať, takže rezervu na ne netreba.
-                    </span>
-                </div>
-
-                <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px">
-                    <!-- splátky úverov sa berú zo stránky Úvery, nie z transakcií -->
-                    <div
-                        v-for="l in report.expenses.loans"
-                        :key="l.name"
-                        style="display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 700"
-                    >
-                        <span style="width: 9px; height: 9px; border-radius: 3px" :style="{ background: l.color }"></span>
-                        <span style="flex: 1; min-width: 0">Splátka — {{ l.name }}</span>
-                        <span style="font-size: 11px; font-weight: 700; color: #8a8c9a; background: #f1efe8; padding: 3px 8px; border-radius: 20px"
-                            >z úverov</span
-                        >
-                        <span>{{ eur(l.payment) }}</span>
-                    </div>
-                    <div
-                        v-for="b in report.expenses.breakdown"
-                        :key="b.category_id"
-                        style="display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 700"
-                    >
-                        <span style="width: 9px; height: 9px; border-radius: 3px" :style="{ background: catColor(b.category_id) }"></span>
-                        <span style="flex: 1; min-width: 0">{{ catName(b.category_id) }}</span>
-                        <span>{{ eur(b.monthly) }}</span>
-                    </div>
-                </div>
-                <div
-                    v-if="report.expenses.loans.length"
-                    style="font-size: 11.5px; color: #9a9cab; font-weight: 600; line-height: 1.55; margin-top: 10px"
-                >
-                    Splátky sa berú priamo zo stránky Úvery — platia sa aj v mesiaci, keď sa zabudne zaúčtovať transakcia, takže ich netreba
-                    dohľadávať v histórii.
-                </div>
-
-                <button
-                    type="button"
-                    style="font-size: 12.5px; font-weight: 700; color: #9a9cab; margin-top: 16px; text-decoration: underline"
-                    @click="showSettings = !showSettings"
-                >
-                    {{ showSettings ? 'Skryť nastavenie' : 'Upraviť zdroj a kategórie →' }}
-                </button>
-            </Card>
-
-            <!-- ── Jednorazovky ────────────────────────────────────────── -->
-            <Card
-                v-if="report.expenses.one_offs.length || report.expenses.one_off_events.length"
-                title="Jednorazové výdavky"
-                style="margin-top: 14px"
-            >
-                <template #right>
-                    <span style="font-size: 12px; font-weight: 600; color: #9a9cab"
-                        >nafúkli by priemer o {{ eur(report.expenses.one_off_monthly) }}/mes.</span
-                    >
-                </template>
-
-                <div style="font-size: 12.5px; color: #8a8c9a; font-weight: 600; line-height: 1.6; margin-top: 10px">
-                    Rovnátka, havária, nový notebook — veci, ktoré sa nebudú opakovať, ale v ročnom priemere vyzerajú ako pravidelný náklad. Nájdeme
-                    ich tak, že kategória v danom mesiaci vyskočí niekoľkonásobne nad svoj bežný mesiac. Štandardne sa do rezervy nerátajú. Ak sa
-                    niečo z toho predsa opakuje (napr. ročné poistenie), prepni to.
-                </div>
-
-                <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px">
-                    <!-- udalosti sa neprepínajú: to, že sa nebudú opakovať, povedal používateľ sám -->
-                    <Link
-                        v-for="e in report.expenses.one_off_events"
-                        :key="'e' + e.id"
-                        :href="`/events/${e.id}`"
-                        style="
-                            display: flex;
-                            align-items: center;
-                            gap: 11px;
-                            flex-wrap: wrap;
-                            border-radius: 13px;
-                            padding: 12px 14px;
-                            background: #f7f6f2;
-                            color: #20212e;
-                        "
-                    >
-                        <span style="font-size: 15px; flex-shrink: 0">{{ e.icon ?? '✈️' }}</span>
-                        <div style="flex: 1; min-width: 130px">
-                            <div style="font-size: 13px; font-weight: 700">{{ e.name }}</div>
-                            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 2px">Udalosť · všetky jej výdavky</div>
-                        </div>
-                        <div class="font-display" style="font-weight: 800; font-size: 15px">{{ eur(e.amount) }}</div>
-                        <span
-                            style="font-size: 11.5px; font-weight: 700; padding: 7px 12px; border-radius: 10px; white-space: nowrap"
-                            :style="{ background: hexToRgba(e.color, 0.14), color: e.color }"
-                            >Neráta sa · udalosť</span
-                        >
-                    </Link>
-                    <div
-                        v-for="o in report.expenses.one_offs"
-                        :key="o.id"
-                        style="display: flex; align-items: center; gap: 11px; flex-wrap: wrap; border-radius: 13px; padding: 12px 14px"
-                        :style="{ background: o.treat_as_recurring ? '#fff6e5' : '#f7f6f2' }"
-                    >
-                        <span
-                            style="width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0"
-                            :style="{ background: o.category_id ? catColor(o.category_id) : '#b0b2bd' }"
-                        ></span>
-                        <div style="flex: 1; min-width: 130px">
-                            <div style="font-size: 13px; font-weight: 700">
-                                {{ o.note || (o.category_id ? catName(o.category_id) : 'Bez popisu') }}
+                <section class="g-card c5">
+                    <div class="g-head"><h2>Po krokoch</h2></div>
+                    <ol class="steps">
+                        <li v-for="m in milestones" :key="m.key" :class="{ done: m.reached, next: nextMilestone?.key === m.key }">
+                            <span class="dot"><Check v-if="m.reached" :size="13" :stroke-width="3.2" /></span>
+                            <div>
+                                <p class="line">
+                                    <b>{{ m.label }}</b
+                                    ><span>{{ eur(m.amount) }}</span>
+                                </p>
+                                <div v-if="!m.reached" class="track"><i :style="{ width: m.progress_pct + '%' }"></i></div>
+                                <p class="g-note">
+                                    <template v-if="!m.reached && m.amount > 0">Chýba {{ eur(m.missing) }}. </template>{{ m.note }}
+                                </p>
                             </div>
-                            <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 2px">
-                                {{ o.date }}<template v-if="o.category_id"> · {{ catName(o.category_id) }}</template>
-                            </div>
-                        </div>
-                        <div class="font-display" style="font-weight: 800; font-size: 15px">{{ eur(o.amount) }}</div>
-                        <button
-                            type="button"
-                            style="font-size: 11.5px; font-weight: 700; padding: 7px 12px; border-radius: 10px; white-space: nowrap"
-                            :style="o.treat_as_recurring ? { background: '#b8791a', color: '#fff' } : { background: '#eceae2', color: '#6a6c7a' }"
-                            @click="toggleRecurring(o.id)"
+                        </li>
+                    </ol>
+                    <details>
+                        <summary>Koľko mesiacov zvoliť?</summary>
+                        <p class="g-note">
+                            Bežné odporúčanie je 3 až 6. Bližšie k trom, keď máš istú prácu, nárok na dávku v nezamestnanosti a v domácnosti sú dva
+                            príjmy. Bližšie k šiestim, keď máš živnosť, nepravidelný príjem, žiješ z jedného príjmu alebo od teba niekto závisí.
+                        </p>
+                        <p class="g-note">
+                            Pri dohode o brigádnickej práci študentov sa poistenie v nezamestnanosti neplatí, takže dávka nevzniká. Brigáda sa však
+                            zvyčajne nahradí za pár týždňov a bez nájmu tri mesiace väčšinou stačia.
+                        </p>
+                    </details>
+                </section>
+
+                <section class="g-card c7">
+                    <div class="g-head">
+                        <h2>Čo treba platiť, aj keď je zle</h2>
+                        <button type="button" @click="showSettings = !showSettings">{{ showSettings ? 'Hotovo' : 'Upraviť výber' }}</button>
+                    </div>
+                    <p class="g-note" style="margin-top: 4px">
+                        Mesačný priemer za {{ report.expenses.months_counted }} mes.<template v-if="report.expenses.essential_share !== null">
+                            Je to {{ num(report.expenses.essential_share, 0) }} % toho, čo bežne míňaš ({{ eur(report.expenses.total) }}).</template
                         >
-                            {{ o.treat_as_recurring ? 'Ráta sa · opakuje sa' : 'Neráta sa · jednorazovo' }}
+                    </p>
+                    <ul class="costs">
+                        <li v-for="c in costs" :key="c.key">
+                            <span>{{ c.name }}</span>
+                            <b>{{ eur(c.amount) }}</b>
+                            <span class="track"><i :style="{ width: c.share + '%', background: c.color }"></i></span>
+                        </li>
+                    </ul>
+                    <p v-if="report.expenses.savings_excluded > 0" class="g-note">
+                        Vklady do portfólia {{ eur(report.expenses.savings_excluded) }} mesačne sa nerátajú, v kríze ich jednoducho prestaneš
+                        posielať.
+                    </p>
+                </section>
+
+                <section v-if="report.expenses.one_offs.length || report.expenses.one_off_events.length" class="g-card c5">
+                    <div class="g-head">
+                        <h2>Jednorazové výdavky</h2>
+                        <span>mimo priemeru</span>
+                    </div>
+                    <p class="g-note" style="margin-top: 4px">
+                        Priemer by nafúkli o {{ eur(report.expenses.one_off_monthly) }} mesačne. Ak sa niečo z toho opakuje, napríklad ročná poistka,
+                        prepni to.
+                    </p>
+                    <div class="offs">
+                        <Link v-for="e in report.expenses.one_off_events" :key="'e' + e.id" :href="`/events/${e.id}`" class="g-row">
+                            <span class="g-avatar" :style="{ background: tintOf(e.color), color: inkOf(e.color) }">{{ e.icon ?? '✈️' }}</span>
+                            <span class="grow"
+                                ><span class="name">{{ e.name }}</span
+                                ><span class="sub">celá udalosť</span></span
+                            >
+                            <span class="sum">{{ eur(e.amount) }}</span>
+                        </Link>
+                        <div v-for="o in report.expenses.one_offs" :key="o.id" class="g-row">
+                            <span class="grow"
+                                ><span class="name">{{ o.note || (o.category_id ? catName(o.category_id) : 'Bez popisu') }}</span
+                                ><span class="sub">{{ formatDate(o.date) }}</span></span
+                            >
+                            <button
+                                type="button"
+                                class="g-pill"
+                                :class="{ warn: o.treat_as_recurring }"
+                                :aria-pressed="o.treat_as_recurring"
+                                @click="toggleRecurring(o.id)"
+                            >
+                                {{ o.treat_as_recurring ? 'opakuje sa' : 'jednorazovo' }}
+                            </button>
+                            <span class="sum">{{ eur(o.amount) }}</span>
+                        </div>
+                    </div>
+                </section>
+
+                <section v-if="showSettings" class="g-card">
+                    <div class="g-head">
+                        <h2>Nastavenie rezervy</h2>
+                        <button type="button" class="g-btn primary save" :disabled="saving" @click="save">
+                            {{ saving ? 'Ukladám…' : 'Uložiť' }}
                         </button>
                     </div>
-                </div>
-            </Card>
-
-            <!-- ── Nastavenie ──────────────────────────────────────────── -->
-            <Card v-if="showSettings" title="Nastavenie" style="margin-top: 14px">
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-top: 16px">
-                    <div>
-                        <label :style="labelStyle">Odkiaľ rátať rezervu</label>
-                        <select v-model="form.source" :style="inputStyle">
-                            <option value="cash_minus_month">Hotovosť mínus jeden mesiac výdavkov</option>
-                            <option value="account">Vyhradený účet</option>
-                            <option value="all_cash">Všetka hotovosť na účtoch</option>
-                        </select>
+                    <div class="fields">
+                        <label>
+                            <span class="gros-label">Odkiaľ sa ráta</span>
+                            <select v-model="form.source" class="gros-select">
+                                <option value="cash_minus_month">Hotovosť mínus jeden mesiac výdavkov</option>
+                                <option value="account">Vyhradený účet</option>
+                                <option value="all_cash">Všetka hotovosť na účtoch</option>
+                            </select>
+                        </label>
+                        <label v-if="form.source === 'account'">
+                            <span class="gros-label">Účet rezervy</span>
+                            <select v-model.number="form.account_id" class="gros-select">
+                                <option :value="null">Vyber účet</option>
+                                <option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.name }} ({{ eur(Number(a.balance)) }})</option>
+                            </select>
+                        </label>
+                        <label>
+                            <span class="gros-label">Počet mesiacov</span>
+                            <input v-model.number="form.months" type="number" min="1" max="12" step="0.5" class="gros-input" />
+                        </label>
                     </div>
-                    <div v-if="form.source === 'account'">
-                        <label :style="labelStyle">Účet rezervy</label>
-                        <select v-model.number="form.account_id" :style="inputStyle">
-                            <option :value="null">— vyber účet —</option>
-                            <option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.name }} ({{ eur(Number(a.balance)) }})</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label :style="labelStyle">Počet mesiacov</label>
-                        <input v-model.number="form.months" type="number" min="1" max="12" step="0.5" :style="inputStyle" />
-                    </div>
-                </div>
-
-                <div style="height: 1px; background: #f1efe8; margin: 18px 0"></div>
-
-                <div style="font-size: 12.5px; font-weight: 800; color: #20212e">Ktoré kategórie sú nevyhnutné</div>
-                <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; line-height: 1.55; margin-top: 4px">
-                    Nie životná úroveň, ale prežitie — nájom, energie, potraviny, splátky, lieky. Reštaurácie a dovolenky sem nepatria, tie sa v kríze
-                    škrtnú prvé.
-                </div>
-
-                <div style="display: flex; flex-direction: column; gap: 14px; margin-top: 16px">
-                    <div v-for="g in categoryGroups" :key="g.id">
-                        <div style="font-size: 12px; font-weight: 800; color: #6a6c7a; margin-bottom: 7px">{{ g.icon }} {{ g.name }}</div>
-                        <div style="display: flex; flex-wrap: wrap; gap: 6px">
-                            <button
-                                v-for="c in [g, ...g.children]"
-                                :key="c.id"
-                                type="button"
-                                style="font-size: 12px; font-weight: 700; padding: 7px 11px; border-radius: 10px; border: 1.5px solid transparent"
-                                :style="
-                                    form.essential_category_ids.includes(c.id)
-                                        ? { background: hexToRgba(c.color, 0.16), color: c.color, borderColor: c.color }
-                                        : { background: '#f7f6f2', color: '#9a9cab' }
-                                "
-                                @click="toggleCategory(c.id)"
-                            >
-                                {{ c.id === g.id ? 'celá skupina' : c.name }}
-                            </button>
+                    <h3>Ktoré kategórie sú nevyhnutné</h3>
+                    <p class="g-note">Bývanie, energie, potraviny, splátky, lieky. Reštaurácie a dovolenky sa v kríze škrtajú prvé.</p>
+                    <div class="cats">
+                        <div v-for="g in categoryGroups" :key="g.id">
+                            <p class="gros-label">{{ g.icon }} {{ g.name }}</p>
+                            <div class="g-chips">
+                                <button
+                                    v-for="c in [g, ...g.children]"
+                                    :key="c.id"
+                                    type="button"
+                                    class="g-chip"
+                                    :class="{ on: form.essential_category_ids.includes(c.id) }"
+                                    :aria-pressed="form.essential_category_ids.includes(c.id)"
+                                    @click="toggleCategory(c.id)"
+                                >
+                                    {{ c.id === g.id ? 'celá skupina' : c.name }}
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
-            </Card>
+                </section>
 
-            <!-- ── Z čoho to počítame ──────────────────────────────────── -->
-            <Card title="Z čoho to počítame" style="margin-top: 14px">
-                <div style="display: flex; flex-direction: column; margin-top: 10px">
-                    <div
-                        v-for="row in inputRows"
-                        :key="row.label"
-                        style="display: flex; align-items: flex-start; gap: 12px; padding: 11px 0; border-bottom: 1px solid #f5f4ef"
-                    >
-                        <div style="flex: 1; min-width: 0">
-                            <div style="font-size: 13px; font-weight: 700">{{ row.label }}</div>
-                            <div style="font-size: 11.5px; color: #8a8c9a; font-weight: 600; line-height: 1.5; margin-top: 2px">{{ row.note }}</div>
+                <details class="g-card">
+                    <summary><h2 class="g-h2">Z čoho sa to počíta</h2></summary>
+                    <dl>
+                        <div v-for="row in inputRows" :key="row.label">
+                            <dt>
+                                {{ row.label }} <span class="g-pill">{{ sourceLabel[row.source] }}</span>
+                                <small>{{ row.note }}</small>
+                            </dt>
+                            <dd>{{ row.value }}</dd>
                         </div>
-                        <div style="text-align: right; flex-shrink: 0">
-                            <div class="font-display" style="font-size: 14.5px; font-weight: 800">{{ row.value }}</div>
-                            <span
-                                style="
-                                    display: inline-block;
-                                    font-size: 10.5px;
-                                    font-weight: 800;
-                                    padding: 2px 8px;
-                                    border-radius: 20px;
-                                    margin-top: 4px;
-                                "
-                                :style="sourceStyle[row.source]"
-                                >{{ sourceLabel[row.source] }}</span
-                            >
-                        </div>
-                    </div>
-                </div>
-            </Card>
-
-            <!-- ── Zdroje ──────────────────────────────────────────────── -->
-            <Card title="Odkiaľ sú odporúčania" style="margin-top: 14px">
-                <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 14px">
-                    <a
-                        v-for="s in report.sources"
-                        :key="s.url"
-                        :href="s.url"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style="font-size: 12.5px; font-weight: 600; color: #6a6c7a; line-height: 1.55; text-decoration: underline"
-                        >{{ s.label }}</a
-                    >
-                </div>
-                <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; line-height: 1.6; margin-top: 14px">
-                    „3–6 mesiacov" je pravidlo palca, nie výsledok výpočtu. Merané z tvojich dát sú len nevyhnutné výdavky a to, koľko máš odložené.
-                </div>
-            </Card>
+                    </dl>
+                    <p class="g-note" style="margin-top: 14px">
+                        Tri až šesť mesiacov je pravidlo palca, nie výsledok výpočtu. Podklady:
+                        <template v-for="(s, i) in report.sources" :key="s.url"
+                            ><template v-if="i">, </template><a :href="s.url" target="_blank" rel="noopener noreferrer">{{ s.label }}</a></template
+                        >.
+                    </p>
+                </details>
+            </div>
         </div>
     </GrosLayout>
 </template>
+
+<style scoped>
+.say {
+    max-width: 60ch;
+    margin-top: 8px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--g-ink-2);
+}
+b {
+    font-weight: 600;
+    color: var(--g-ink);
+}
+.stacks {
+    margin-top: 24px;
+}
+.sums {
+    margin-top: 20px;
+    padding-top: 18px;
+    border-top: 1px solid var(--g-line);
+}
+.steps {
+    margin-top: 16px;
+}
+.steps li {
+    position: relative;
+    display: flex;
+    gap: 13px;
+    padding-bottom: 20px;
+}
+.steps li > div {
+    flex: 1;
+    min-width: 0;
+}
+.steps li:not(:last-child)::before {
+    content: '';
+    position: absolute;
+    left: 11px;
+    top: 24px;
+    bottom: 0;
+    width: 1.5px;
+    background: var(--g-line-2);
+}
+.steps li.done:not(:last-child)::before {
+    background: var(--g-good);
+}
+.dot {
+    width: 23px;
+    height: 23px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: 1.5px solid var(--g-line-2);
+    color: var(--g-card);
+}
+.done .dot {
+    background: var(--g-good);
+    border-color: var(--g-good);
+}
+.next .dot {
+    border-color: var(--g-accent);
+    box-shadow:
+        inset 0 0 0 4px var(--g-card),
+        inset 0 0 0 12px var(--g-accent);
+}
+.line {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+.track {
+    display: block;
+    height: 6px;
+    margin: 7px 0;
+    border-radius: 3px;
+    background: var(--g-track);
+}
+.track i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--g-accent);
+}
+summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--g-ink-2);
+}
+summary h2 {
+    display: inline;
+    color: var(--g-ink);
+}
+details p {
+    margin-top: 9px;
+}
+.costs {
+    display: grid;
+    gap: 12px;
+    margin: 18px 0 14px;
+}
+.costs li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 12px;
+    font-variant-numeric: tabular-nums;
+}
+.costs .track {
+    grid-column: 1 / -1;
+    margin: 6px 0 0;
+}
+.offs {
+    margin: 8px -10px 0;
+}
+.offs .name,
+.offs .sub {
+    display: block;
+}
+.fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+    margin: 16px 0 24px;
+}
+h3 {
+    font-size: 14.5px;
+    font-weight: 600;
+}
+.cats {
+    display: grid;
+    gap: 16px;
+    margin-top: 14px;
+}
+.g-head .save {
+    font-size: 13px;
+    color: #fff;
+}
+dl {
+    margin-top: 12px;
+}
+dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--g-line);
+}
+dt {
+    font-weight: 600;
+}
+dt small {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: var(--g-ink-3);
+}
+dd {
+    font-weight: 600;
+    white-space: nowrap;
+}
+</style>

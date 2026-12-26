@@ -1,111 +1,111 @@
 <script setup lang="ts">
-import { TransitionRoot } from '@headlessui/vue';
+import Field from '@/components/gros/Field.vue';
+import GrosLayout from '@/layouts/GrosLayout.vue';
+import type { SharedData, User } from '@/types';
 import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
+import { nextTick, ref } from 'vue';
 
-import DeleteUser from '@/components/DeleteUser.vue';
-import HeadingSmall from '@/components/HeadingSmall.vue';
-import InputError from '@/components/InputError.vue';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import AppLayout from '@/layouts/AppLayout.vue';
-import SettingsLayout from '@/layouts/settings/Layout.vue';
-import { type BreadcrumbItem, type SharedData, type User } from '@/types';
+defineProps<{ mustVerifyEmail: boolean; hasPassword: boolean; status?: string }>();
 
-interface Props {
-    mustVerifyEmail: boolean;
-    status?: string;
-    className?: string;
+const user = usePage<SharedData>().props.auth.user as User;
+const form = useForm({ name: user.name, email: user.email });
+const save = () => form.patch(route('profile.update'), { preserveScroll: true });
+
+const leaving = ref(false);
+const password = ref<InstanceType<typeof Field> | null>(null);
+const removal = useForm({ password: '' });
+function openRemoval() {
+    leaving.value = true;
+    void nextTick(() => password.value?.focus());
 }
-
-defineProps<Props>();
-
-const breadcrumbs: BreadcrumbItem[] = [
-    {
-        title: 'Profile settings',
-        href: '/settings/profile',
-    },
-];
-
-const page = usePage<SharedData>();
-const user = page.props.auth.user as User;
-
-const form = useForm({
-    name: user.name,
-    email: user.email,
-});
-
-const submit = () => {
-    form.patch(route('profile.update'), {
+function closeRemoval() {
+    leaving.value = false;
+    removal.reset();
+    removal.clearErrors();
+}
+const remove = () =>
+    removal.delete(route('profile.destroy'), {
         preserveScroll: true,
+        onError: () => password.value?.focus(),
+        onFinish: () => removal.reset(),
     });
-};
 </script>
 
 <template>
-    <AppLayout :breadcrumbs="breadcrumbs">
-        <Head title="Profile settings" />
+    <Head title="Profil" />
+    <GrosLayout title="Profil" subtitle="Meno, e-mail a účet">
+        <div class="g-page gros-rise narrow">
+            <form class="g-card" @submit.prevent="save">
+                <h2 class="g-h2">Kto si</h2>
+                <Field v-model="form.name" label="Meno" type="text" required autocomplete="name" :error="form.errors.name" />
+                <Field v-model="form.email" label="E-mail" type="email" required autocomplete="username" :error="form.errors.email" />
+                <p v-if="mustVerifyEmail && !user.email_verified_at" class="g-note g-warn">
+                    E-mail ešte nie je overený.
+                    <Link :href="route('verification.send')" method="post" as="button" class="g-textlink">Poslať odkaz znova</Link>
+                    <template v-if="status === 'verification-link-sent'"> Odkaz je na ceste.</template>
+                </p>
+                <div class="row">
+                    <button type="submit" class="g-btn primary" :disabled="form.processing || !form.isDirty">Uložiť</button>
+                    <span v-if="form.recentlySuccessful" class="g-note g-good" role="status">Uložené</span>
+                </div>
+            </form>
 
-        <SettingsLayout>
-            <div class="flex flex-col space-y-6">
-                <HeadingSmall title="Profile information" description="Update your name and email address" />
+            <section class="g-card">
+                <h2 class="g-h2">Odhlásenie</h2>
+                <p class="g-note">Na tomto zariadení. Dáta ostanú, ako sú.</p>
+                <div class="row"><Link href="/logout" method="post" as="button" class="g-btn">Odhlásiť sa</Link></div>
+            </section>
 
-                <form @submit.prevent="submit" class="space-y-6">
-                    <div class="grid gap-2">
-                        <Label for="name">Name</Label>
-                        <Input id="name" class="mt-1 block w-full" v-model="form.name" required autocomplete="name" placeholder="Full name" />
-                        <InputError class="mt-2" :message="form.errors.name" />
-                    </div>
-
-                    <div class="grid gap-2">
-                        <Label for="email">Email address</Label>
-                        <Input
-                            id="email"
-                            type="email"
-                            class="mt-1 block w-full"
-                            v-model="form.email"
-                            required
-                            autocomplete="username"
-                            placeholder="Email address"
-                        />
-                        <InputError class="mt-2" :message="form.errors.email" />
-                    </div>
-
-                    <div v-if="mustVerifyEmail && !user.email_verified_at">
-                        <p class="mt-2 text-sm text-neutral-800">
-                            Your email address is unverified.
-                            <Link
-                                :href="route('verification.send')"
-                                method="post"
-                                as="button"
-                                class="focus:outline-hidden rounded-md text-sm text-neutral-600 underline hover:text-neutral-900 focus:ring-2 focus:ring-offset-2"
-                            >
-                                Click here to re-send the verification email.
-                            </Link>
-                        </p>
-
-                        <div v-if="status === 'verification-link-sent'" class="mt-2 text-sm font-medium text-green-600">
-                            A new verification link has been sent to your email address.
-                        </div>
-                    </div>
-
-                    <div class="flex items-center gap-4">
-                        <Button :disabled="form.processing">Save</Button>
-
-                        <TransitionRoot
-                            :show="form.recentlySuccessful"
-                            enter="transition ease-in-out"
-                            enter-from="opacity-0"
-                            leave="transition ease-in-out"
-                            leave-to="opacity-0"
-                        >
-                            <p class="text-sm text-neutral-600">Saved.</p>
-                        </TransitionRoot>
+            <section class="g-card">
+                <h2 class="g-h2">Zmazanie účtu</h2>
+                <p class="g-note">Zmažú sa všetky transakcie, investície, doklady aj nastavenia. Vrátiť sa to nedá.</p>
+                <p v-if="!hasPassword" class="g-note">
+                    Účet používa prihlásenie cez Apple. Na zmazanie cez web si najprv
+                    <Link href="/settings/password" class="g-textlink">nastav heslo</Link>.
+                </p>
+                <div v-else-if="!leaving" class="row"><button type="button" class="g-btn g-bad" @click="openRemoval">Zmazať účet</button></div>
+                <form v-else @submit.prevent="remove">
+                    <Field
+                        ref="password"
+                        v-model="removal.password"
+                        label="Potvrď heslom"
+                        type="password"
+                        required
+                        autocomplete="current-password"
+                        :error="removal.errors.password"
+                    />
+                    <div class="row">
+                        <button type="submit" class="g-btn danger" :disabled="removal.processing || !removal.password">Natrvalo zmazať účet</button>
+                        <button type="button" class="g-btn" @click="closeRemoval">Nechať</button>
                     </div>
                 </form>
-            </div>
-
-            <DeleteUser />
-        </SettingsLayout>
-    </AppLayout>
+            </section>
+        </div>
+    </GrosLayout>
 </template>
+
+<style scoped>
+.narrow {
+    display: grid;
+    gap: 14px;
+    max-width: 620px;
+}
+form,
+section {
+    display: grid;
+    gap: 14px;
+}
+section > .g-note {
+    margin-top: -8px;
+}
+.row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+.danger {
+    background: var(--g-bad-fill);
+    color: #fff;
+}
+</style>

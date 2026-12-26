@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import AccountModal from '@/components/gros/AccountModal.vue';
 import AddButton from '@/components/gros/AddButton.vue';
-import GrosLayout from '@/layouts/GrosLayout.vue';
+import Sparkline from '@/components/gros/Sparkline.vue';
 import { useGros } from '@/composables/useGros';
-import { Head, router } from '@inertiajs/vue3';
+import GrosLayout from '@/layouts/GrosLayout.vue';
+import { Head, Link } from '@inertiajs/vue3';
+import { Pencil } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
 interface Account {
@@ -14,13 +16,18 @@ interface Account {
     color: string;
 }
 
-const props = defineProps<{ accounts: Account[]; total: number }>();
+const props = defineProps<{
+    accounts: Account[];
+    total: number;
+    /** Zostatky účtu za posledných 12 týždňov, posledný je dnešný. */
+    history: Record<number, number[]>;
+}>();
 
-const { eurS, num, grad, primarySoft, hexToRgba } = useGros();
+const { eur, eurS, num, inkOf, tintOf } = useGros();
 
 const modalOpen = ref(false);
 const editAccount = ref<Account | null>(null);
-const totalOrOne = computed(() => props.total || 1);
+const active = ref<number | null>(null);
 
 function openNew() {
     editAccount.value = null;
@@ -30,68 +37,145 @@ function openEdit(a: Account) {
     editAccount.value = a;
     modalOpen.value = true;
 }
-function open(a: Account) {
-    router.get(`/accounts/${a.id}`);
+
+/** Zmena za 4 týždne z histórie. */
+function change(id: number): number {
+    const h = props.history[id] ?? [];
+    return h.length > 4 ? h[h.length - 1] - h[h.length - 5] : 0;
 }
+const totalChange = computed(() => props.accounts.reduce((s, a) => s + change(a.id), 0));
+const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + eur(n);
+
+/** Podiely sa počítajú z kladných zostatkov; účet v mínuse v celku podiel nemá. */
+const positive = computed(() => props.accounts.reduce((s, a) => s + Math.max(0, Number(a.balance)), 0));
+const share = (a: Account) => (positive.value > 0 ? (Math.max(0, Number(a.balance)) / positive.value) * 100 : 0);
+const parts = computed(() => props.accounts.filter((a) => share(a) > 0));
 </script>
 
 <template>
     <Head title="Účty" />
-    <GrosLayout title="Účty" subtitle="Všetky tvoje účty na jednom mieste">
+    <GrosLayout title="Účty" subtitle="Kde peniaze ležia a ako sa hýbu">
         <template #action>
             <AddButton label="Pridať účet" @click="openNew" />
         </template>
 
-        <div class="gros-rise">
-            <div style="border-radius: 20px; padding: 24px 26px; color: #fff; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px" :style="{ background: grad, boxShadow: `0 16px 34px ${primarySoft}` }">
-                <div>
-                    <div style="font-size: 13px; font-weight: 600; opacity: 0.9">Zostatok na účtoch spolu</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 34px; letter-spacing: -1.2px; margin-top: 6px">{{ eurS(total) }}</div>
-                </div>
-                <div style="font-size: 13px; font-weight: 600; opacity: 0.9">{{ accounts.length }} aktívne účty</div>
+        <div class="g-page gros-rise">
+            <div v-if="!accounts.length" class="g-card g-empty">
+                <strong>Zatiaľ tu nie je žiadny účet</strong>
+                <p>Pridaj bežný účet, sporenie alebo hotovosť v peňaženke. Transakcie im potom menia zostatok samy.</p>
+                <button type="button" class="g-btn primary" @click="openNew">Pridať účet</button>
             </div>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 14px">
-                <div
-                    v-for="a in accounts"
-                    :key="a.id"
-                    style="background: #fff; border-radius: 20px; padding: 20px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05); position: relative; overflow: hidden; cursor: pointer"
-                    @click="open(a)"
-                >
-                    <div style="position: absolute; top: 0; left: 0; right: 0; height: 5px" :style="{ background: a.color }"></div>
-                    <div style="display: flex; align-items: center; gap: 12px">
-                        <span style="width: 44px; height: 44px; border-radius: 13px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px" :style="{ background: hexToRgba(a.color, 0.14), color: a.color }">{{ a.name[0] }}</span>
-                        <div style="min-width: 0; flex: 1">
-                            <div style="font-size: 15px; font-weight: 700">{{ a.name }}</div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 500">{{ a.type }}</div>
+            <template v-else>
+                <section class="g-card">
+                    <p class="g-lead">Spolu na účtoch</p>
+                    <p class="g-hero">{{ eurS(total) }}</p>
+                    <p class="g-note">
+                        <span :class="totalChange < 0 ? 'g-bad' : 'g-good'">{{ signed(totalChange) }}</span> za posledné 4 týždne
+                    </p>
+                    <div v-if="parts.length > 1" class="split" @mouseleave="active = null">
+                        <span
+                            v-for="a in parts"
+                            :key="a.id"
+                            :style="{ flexGrow: share(a), background: a.color }"
+                            :class="{ dim: active !== null && active !== a.id }"
+                            :title="`${a.name}: ${num(share(a))} %`"
+                            @mouseenter="active = a.id"
+                        ></span>
+                    </div>
+                </section>
+
+                <div class="cards" @mouseleave="active = null">
+                    <article
+                        v-for="a in accounts"
+                        :key="a.id"
+                        class="g-card account"
+                        :class="{ dim: active !== null && active !== a.id }"
+                        @mouseenter="active = a.id"
+                    >
+                        <div class="who">
+                            <span class="g-avatar" :style="{ background: tintOf(a.color), color: inkOf(a.color) }">{{ a.name[0] }}</span>
+                            <div class="grow">
+                                <h2>
+                                    <Link :href="`/accounts/${a.id}`">{{ a.name }}</Link>
+                                </h2>
+                                <p class="g-note">{{ a.type }}</p>
+                            </div>
+                            <button type="button" class="g-icon-btn edit" :aria-label="`Upraviť účet ${a.name}`" title="Upraviť" @click="openEdit(a)">
+                                <Pencil :size="15" :stroke-width="2.1" />
+                            </button>
                         </div>
-                        <button
-                            type="button"
-                            style="width: 30px; height: 30px; border-radius: 9px; background: #f5f4ef; color: #9a9cab; display: flex; align-items: center; justify-content: center; flex-shrink: 0"
-                            title="Upraviť"
-                            @click.stop="openEdit(a)"
-                        >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-                        </button>
-                    </div>
-                    <div class="font-display" style="font-weight: 800; font-size: 26px; letter-spacing: -0.8px; margin-top: 16px" :style="{ color: Number(a.balance) < 0 ? '#e8544e' : '#20212e' }">{{ eurS(Number(a.balance)) }}</div>
-                    <div style="height: 7px; background: #f1efe8; border-radius: 5px; overflow: hidden; margin-top: 12px">
-                        <div :style="{ height: '100%', width: Math.max(0, Math.min(100, (Number(a.balance) / totalOrOne) * 100)) + '%', background: a.color, borderRadius: '5px' }"></div>
-                    </div>
-                    <div style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 7px">{{ num((Number(a.balance) / totalOrOne) * 100) }}% z celku</div>
+                        <Sparkline v-if="history[a.id]" class="line" :values="history[a.id]" :color="inkOf(a.color)" :height="46" />
+                        <p class="g-figure" :class="{ 'g-bad': Number(a.balance) < 0 }">{{ eurS(Number(a.balance)) }}</p>
+                        <p class="g-note foot">
+                            <span>{{ change(a.id) ? `${signed(change(a.id))} za 4 týždne` : 'Bez pohybu za 4 týždne' }}</span>
+                            <span v-if="parts.length > 1 && share(a) > 0">{{ num(share(a)) }} %</span>
+                        </p>
+                    </article>
                 </div>
-
-                <button
-                    type="button"
-                    style="border: 2px dashed #dcdace; border-radius: 20px; padding: 20px; background: transparent; color: #9a9cab; font-weight: 700; font-size: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 150px"
-                    @click="openNew"
-                >
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
-                    Pridať účet
-                </button>
-            </div>
+            </template>
         </div>
 
         <AccountModal v-if="modalOpen" :account="editAccount" @close="modalOpen = false" />
     </GrosLayout>
 </template>
+
+<style scoped>
+.split {
+    display: flex;
+    gap: 3px;
+    height: 12px;
+    margin-top: 20px;
+}
+.split span {
+    min-width: 4px;
+    border-radius: 4px;
+    transition: opacity 0.15s;
+}
+.dim {
+    opacity: 0.45;
+}
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+    gap: 14px;
+    margin-top: 14px;
+}
+.account {
+    position: relative;
+    transition: opacity 0.15s;
+}
+.who {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.grow {
+    flex: 1;
+    min-width: 0;
+}
+h2 {
+    font-size: 15px;
+    font-weight: 600;
+}
+/* celá karta otvára účet, ceruzka ostáva nad odkazom */
+h2 a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+}
+.edit {
+    position: relative;
+    z-index: 1;
+}
+.line {
+    margin: 18px 0 14px;
+}
+.foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 3px;
+}
+</style>

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import CategorySelect from '@/components/gros/CategorySelect.vue';
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
+import { isoDate } from '@/lib/quickEntry';
 import { useForm } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
@@ -28,10 +30,12 @@ const props = defineProps<{
     accounts: AccountOption[];
     transaction?: TxnEdit | null;
     presetAccountId?: number | null;
+    /** Predvyplnenie z príkazového poľa. */
+    preset?: { type?: 'income' | 'expense'; amount?: number; note?: string; date?: string; category_id?: number | null } | null;
 }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { primary, primarySoft, categoryById, catName, catColor, catGlyph, hexToRgba, events, eventById, eventOn, eur } = useGros();
+const { primary, categoryById, catName, catColor, catGlyph, events, eventById, eventOn, eur, inkOf, tintOf } = useGros();
 
 const editing = computed(() => !!props.transaction);
 // Spárované vrátenie: typ ani kategória sa meniť nedajú — patrí k svojmu nákupu
@@ -53,14 +57,14 @@ const form = useForm<{
     exclusion_reason: string;
     receipt_id: number | null;
 }>({
-    type: (props.transaction?.type as 'income' | 'expense' | 'transfer') ?? 'expense',
-    category_id: props.transaction?.category_id ?? null,
+    type: (props.transaction?.type as 'income' | 'expense' | 'transfer') ?? props.preset?.type ?? 'expense',
+    category_id: props.transaction?.category_id ?? props.preset?.category_id ?? null,
     event_id: props.transaction?.event_id ?? null,
     account_id: defaultAccount,
     to_account_id: props.transaction?.to_account_id ?? otherAccount,
-    amount: props.transaction ? String(props.transaction.amount).replace('.', ',') : '',
-    date: props.transaction?.date?.slice(0, 10) ?? new Date().toISOString().slice(0, 10),
-    note: props.transaction?.note ?? '',
+    amount: String(props.transaction?.amount ?? props.preset?.amount ?? '').replace('.', ','),
+    date: props.transaction?.date?.slice(0, 10) ?? props.preset?.date ?? isoDate(new Date()),
+    note: props.transaction?.note ?? props.preset?.note ?? '',
     excluded_from_analytics: props.transaction?.excluded_from_analytics ?? false,
     exclusion_reason: props.transaction?.exclusion_reason ?? '',
     receipt_id: null,
@@ -272,9 +276,9 @@ function segStyle(t: string) {
         fontSize: '14px',
         fontWeight: 700,
         transition: 'all .15s',
-        color: active ? '#20212e' : '#8a8c9a',
-        background: active ? '#fff' : 'transparent',
-        boxShadow: active ? '0 2px 8px rgba(60,55,40,.08)' : 'none',
+        color: active ? 'var(--g-ink)' : 'var(--g-ink-3)',
+        background: active ? 'var(--g-card)' : 'transparent',
+        boxShadow: active ? 'var(--g-shadow-sm)' : 'none',
     };
 }
 
@@ -318,7 +322,7 @@ function destroy() {
 
 <template>
     <Modal :title="title" @close="emit('close')">
-        <div v-if="!isRefund" style="display: flex; gap: 6px; background: #f1efe8; padding: 4px; border-radius: 13px; margin-bottom: 18px">
+        <div v-if="!isRefund" style="display: flex; gap: 6px; background: var(--g-track); padding: 4px; border-radius: 13px; margin-bottom: 18px">
             <button v-for="s in segs" :key="s.key" type="button" :style="segStyle(s.key)" @click="form.type = s.key">{{ s.label }}</button>
         </div>
 
@@ -327,11 +331,11 @@ function destroy() {
             style="
                 margin-bottom: 18px;
                 padding: 12px 14px;
-                background: #eefaf1;
+                background: var(--g-good-bg);
                 border-radius: 12px;
                 font-size: 12.5px;
                 font-weight: 600;
-                color: #2ba35a;
+                color: var(--g-good);
                 line-height: 1.5;
             "
         >
@@ -353,28 +357,28 @@ function destroy() {
                 style="
                     padding: 14px;
                     border-radius: 14px;
-                    background: #faf9f5;
-                    border: 1.5px solid #eceae2;
+                    background: var(--g-raise);
+                    border: 1.5px solid var(--g-line);
                     text-align: center;
                     font-size: 13.5px;
-                    font-weight: 700;
-                    color: #61637a;
+                    font-weight: 600;
+                    color: var(--g-ink-2);
                 "
             >
                 Čítam doklad… môže to trvať pár sekúnd.
             </div>
 
-            <div v-else-if="receipt" style="padding: 12px 14px; border-radius: 14px; background: #eefaf1; border: 1.5px solid #cfeeda">
+            <div v-else-if="receipt" style="padding: 12px 14px; border-radius: 14px; background: var(--g-good-bg); border: 1.5px solid var(--g-line)">
                 <div style="display: flex; align-items: center; gap: 10px">
                     <div style="flex: 1; min-width: 0">
-                        <div style="font-size: 13.5px; font-weight: 800; color: #1f7a43">
+                        <div style="font-size: 13.5px; font-weight: 600; color: var(--g-good)">
                             ✓ {{ receipt.merchant || 'Doklad' }}<template v-if="receipt.total !== null"> · {{ eur(receipt.total) }}</template>
                         </div>
-                        <div style="font-size: 11.5px; font-weight: 600; color: #5b8f6f; margin-top: 2px">
+                        <div style="font-size: 11.5px; font-weight: 600; color: var(--g-good); margin-top: 2px">
                             <button
                                 v-if="receipt.items?.length"
                                 type="button"
-                                style="font: inherit; color: #1f7a43; font-weight: 800; text-decoration: underline; padding: 0"
+                                style="font: inherit; color: var(--g-good); font-weight: 600; text-decoration: underline; padding: 0"
                                 @click="showReceiptItems = !showReceiptItems"
                             >
                                 {{ receipt.items_count }}
@@ -395,10 +399,10 @@ function destroy() {
                         style="
                             padding: 6px 10px;
                             border-radius: 9px;
-                            background: #fff;
-                            color: #61637a;
+                            background: var(--g-card);
+                            color: var(--g-ink-2);
                             font-size: 12px;
-                            font-weight: 700;
+                            font-weight: 600;
                             flex-shrink: 0;
                         "
                         title="Zahodiť doklad — transakcia sa uloží bez neho"
@@ -409,7 +413,7 @@ function destroy() {
                 </div>
                 <div
                     v-if="showReceiptItems && receipt.items?.length"
-                    style="margin-top: 10px; padding-top: 8px; border-top: 1px solid #cfeeda; max-height: 220px; overflow-y: auto"
+                    style="margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--g-line); max-height: 220px; overflow-y: auto"
                 >
                     <div
                         v-for="(it, i) in receipt.items"
@@ -417,16 +421,17 @@ function destroy() {
                         style="display: flex; align-items: baseline; gap: 10px; padding: 5px 0; font-size: 12.5px"
                     >
                         <div style="flex: 1; min-width: 0">
-                            <div style="font-weight: 700; color: #20212e">
-                                {{ it.name }}<span v-if="it.quantity !== 1" style="color: #7d8a82; font-weight: 600"> · {{ qty(it.quantity) }}×</span>
+                            <div style="font-weight: 600; color: var(--g-ink)">
+                                {{ it.name
+                                }}<span v-if="it.quantity !== 1" style="color: var(--g-ink-3); font-weight: 500"> · {{ qty(it.quantity) }}×</span>
                             </div>
-                            <div style="font-size: 11px; font-weight: 600; color: #7d8a82">
+                            <div style="font-size: 11px; font-weight: 500; color: var(--g-ink-3)">
                                 {{ it.kind === 'deposit' ? 'Záloha' : it.kind === 'discount' ? 'Zľava' : it.category }}
                             </div>
                         </div>
-                        <div style="font-weight: 700; color: #20212e; white-space: nowrap">{{ eur(it.total) }}</div>
+                        <div style="font-weight: 600; color: var(--g-ink); white-space: nowrap">{{ eur(it.total) }}</div>
                     </div>
-                    <div style="font-size: 11px; font-weight: 600; color: #7d8a82; margin-top: 6px">
+                    <div style="font-size: 11px; font-weight: 500; color: var(--g-ink-3); margin-top: 6px">
                         Názvy a kategórie upravíš po uložení cez ikonu bločku pri transakcii.
                     </div>
                 </div>
@@ -443,11 +448,11 @@ function destroy() {
                     gap: 9px;
                     padding: 13px;
                     border-radius: 14px;
-                    background: #faf9f5;
-                    border: 1.5px dashed #d7d4c8;
+                    background: var(--g-raise);
+                    border: 1.5px dashed var(--g-line-2);
                     font-size: 13.5px;
-                    font-weight: 700;
-                    color: #61637a;
+                    font-weight: 600;
+                    color: var(--g-ink-2);
                 "
                 title="Suma, dátum a obchod sa vyplnia z dokladu"
                 @click="receiptInput?.click()"
@@ -468,7 +473,7 @@ function destroy() {
                 Nahrať bloček alebo faktúru
             </button>
 
-            <div v-if="receiptError || form.errors.receipt_id" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 7px">
+            <div v-if="receiptError || form.errors.receipt_id" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-top: 7px">
                 {{ receiptError || form.errors.receipt_id }}
             </div>
         </div>
@@ -476,9 +481,11 @@ function destroy() {
         <label class="gros-label">Suma</label>
         <div class="gros-amount-wrap" style="margin-bottom: 18px">
             <input v-model="form.amount" type="text" inputmode="decimal" placeholder="0,00" class="gros-amount" />
-            <span class="font-display" style="font-weight: 800; font-size: 22px; color: #b8b6ac">€</span>
+            <span class="font-display" style="font-weight: 700; font-size: 22px; color: var(--g-ink-4)">€</span>
         </div>
-        <div v-if="form.errors.amount" style="color: #e8544e; font-size: 12px; font-weight: 600; margin: -12px 0 14px">{{ form.errors.amount }}</div>
+        <div v-if="form.errors.amount" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin: -12px 0 14px">
+            {{ form.errors.amount }}
+        </div>
 
         <!-- Vrátenie: len účet a dátum, kategóriu preberá z nákupu -->
         <template v-if="isRefund">
@@ -501,7 +508,9 @@ function destroy() {
             <label class="gros-label">Kategória</label>
             <div style="margin-bottom: 18px">
                 <CategorySelect v-model="form.category_id" :type="categoryType" />
-                <div v-if="form.errors.category_id" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 6px">Vyber kategóriu.</div>
+                <div v-if="form.errors.category_id" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-top: 6px">
+                    Vyber kategóriu.
+                </div>
             </div>
 
             <div style="display: flex; gap: 12px; margin-bottom: 18px; flex-wrap: wrap">
@@ -527,7 +536,7 @@ function destroy() {
                         <option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.name }}</option>
                     </select>
                 </div>
-                <div style="flex-shrink: 0; padding-bottom: 12px; color: #9a9cab">
+                <div style="flex-shrink: 0; padding-bottom: 12px; color: var(--g-ink-3)">
                     <svg
                         width="20"
                         height="20"
@@ -548,7 +557,10 @@ function destroy() {
                     </select>
                 </div>
             </div>
-            <div v-if="form.errors.to_account_id" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-bottom: 12px; margin-top: -8px">
+            <div
+                v-if="form.errors.to_account_id"
+                style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-bottom: 12px; margin-top: -8px"
+            >
                 Vyber cieľový účet (iný ako zdrojový).
             </div>
 
@@ -561,11 +573,11 @@ function destroy() {
                 style="
                     margin-bottom: 18px;
                     padding: 12px 14px;
-                    background: #eef6ff;
+                    background: var(--g-info-bg);
                     border-radius: 12px;
                     font-size: 12.5px;
                     font-weight: 600;
-                    color: #2a6ebd;
+                    color: var(--g-info);
                 "
             >
                 Suma sa automaticky odpočíta zo zdrojového a pripočíta na cieľový účet.
@@ -587,9 +599,9 @@ function destroy() {
                     padding: 7px 11px;
                     border-radius: 11px;
                     font-size: 12.5px;
-                    font-weight: 700;
-                    background: #f5f4ef;
-                    color: #6a6c7a;
+                    font-weight: 600;
+                    background: var(--g-raise);
+                    color: var(--g-ink-2);
                 "
                 @click="applySuggestion"
             >
@@ -604,7 +616,7 @@ function destroy() {
                         font-size: 11px;
                         flex-shrink: 0;
                     "
-                    :style="{ background: hexToRgba(catColor(suggestedCat), 0.18), color: catColor(suggestedCat) }"
+                    :style="{ background: tintOf(catColor(suggestedCat)), color: inkOf(catColor(suggestedCat)) }"
                     >{{ catGlyph(suggestedCat) }}</span
                 >
                 Zaradiť do „{{ catName(suggestedCat) }}"
@@ -629,17 +641,17 @@ function destroy() {
                     padding: 7px 11px;
                     border-radius: 11px;
                     font-size: 12.5px;
-                    font-weight: 700;
+                    font-weight: 600;
                 "
-                :style="{ background: hexToRgba(suggestedEvent.color, 0.12), color: suggestedEvent.color }"
+                :style="{ background: tintOf(suggestedEvent.color), color: inkOf(suggestedEvent.color) }"
                 @click="form.event_id = suggestedEvent.id"
             >
                 {{ suggestedEvent.icon ?? '✈️' }} Počas „{{ suggestedEvent.name }}" — priradiť?
             </button>
-            <div v-else-if="selectedEvent" style="font-size: 11.5px; color: #9a9cab; font-weight: 600; margin-top: 6px; line-height: 1.45">
+            <div v-else-if="selectedEvent" style="font-size: 11.5px; color: var(--g-ink-3); font-weight: 500; margin-top: 6px; line-height: 1.45">
                 Ráta sa ako jednorazový výdavok — do priemerov a rozpočtu kategórie nevstúpi.
             </div>
-            <div v-if="form.errors.event_id" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 6px">
+            <div v-if="form.errors.event_id" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-top: 6px">
                 {{ form.errors.event_id }}
             </div>
         </div>
@@ -647,7 +659,7 @@ function destroy() {
         <!-- Vylúčenie z analýzy (len príjem/výdavok — prevody a vrátenia sa do analýz nerátajú) -->
         <div
             v-if="!isTransfer && !isRefund"
-            style="margin-bottom: 24px; padding: 14px; border-radius: 14px; background: #faf9f5; border: 1.5px solid #eceae2"
+            style="margin-bottom: 24px; padding: 14px; border-radius: 14px; background: var(--g-raise); border: 1.5px solid var(--g-line)"
         >
             <button type="button" style="display: flex; align-items: flex-start; gap: 11px; width: 100%; text-align: left" @click="toggleExcluded">
                 <span
@@ -659,12 +671,12 @@ function destroy() {
                         display: flex;
                         align-items: center;
                         justify-content: center;
-                        border: 1.5px solid #d7d4c8;
+                        border: 1.5px solid var(--g-line-2);
                         margin-top: 1px;
                     "
                     :style="{
-                        background: form.excluded_from_analytics ? primary : '#fff',
-                        borderColor: form.excluded_from_analytics ? primary : '#d7d4c8',
+                        background: form.excluded_from_analytics ? primary : 'var(--g-card)',
+                        borderColor: form.excluded_from_analytics ? primary : 'var(--g-line-2)',
                     }"
                 >
                     <svg
@@ -673,7 +685,7 @@ function destroy() {
                         height="13"
                         viewBox="0 0 24 24"
                         fill="none"
-                        stroke="#fff"
+                        stroke="var(--g-card)"
                         stroke-width="3.2"
                         stroke-linecap="round"
                         stroke-linejoin="round"
@@ -682,8 +694,8 @@ function destroy() {
                     </svg>
                 </span>
                 <span style="flex: 1; min-width: 0">
-                    <span style="display: block; font-size: 14px; font-weight: 700; color: #20212e">Vylúčiť z analýzy</span>
-                    <span style="display: block; font-size: 12px; font-weight: 500; color: #9a9cab; margin-top: 2px; line-height: 1.45">
+                    <span style="display: block; font-size: 14px; font-weight: 600; color: var(--g-ink)">Vylúčiť z analýzy</span>
+                    <span style="display: block; font-size: 12px; font-weight: 500; color: var(--g-ink-3); margin-top: 2px; line-height: 1.45">
                         Ostane v zozname aj v zostatku účtu, ale nebude v analýzach, prehľade ani v rozpočte kategórie.
                     </span>
                 </span>
@@ -699,57 +711,16 @@ function destroy() {
                     placeholder="napr. Preplatené firmou"
                     class="gros-input"
                 />
-                <div v-if="form.errors.exclusion_reason" style="color: #e8544e; font-size: 12px; font-weight: 600; margin-top: 6px">
+                <div v-if="form.errors.exclusion_reason" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-top: 6px">
                     Napíš dôvod vylúčenia.
                 </div>
             </div>
         </div>
 
-        <div style="display: flex; gap: 10px">
-            <button
-                v-if="editing"
-                type="button"
-                style="
-                    flex-shrink: 0;
-                    background: #fdeaea;
-                    color: #e8544e;
-                    font-weight: 800;
-                    font-size: 15px;
-                    padding: 15px 18px;
-                    border-radius: 14px;
-                "
-                @click="destroy"
-            >
-                <svg
-                    width="17"
-                    height="17"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                >
-                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-                </svg>
-            </button>
-            <button
-                v-if="!editing"
-                type="button"
-                style="flex: 1; font-weight: 800; font-size: 14px; padding: 15px 10px; border-radius: 14px; background: #f1efe8; color: #61637a"
-                :style="{ opacity: form.processing ? 0.7 : 1 }"
-                :disabled="form.processing"
-                @click="submit(true)"
-            >
-                + Pridať a ďalšiu
-            </button>
-            <button
-                type="button"
-                style="flex: 1; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-                :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}`, opacity: form.processing ? 0.7 : 1 }"
-                :disabled="form.processing"
-                @click="submit(false)"
-            >
+        <div class="gros-actions">
+            <ConfirmDelete v-if="editing" big question="Naozaj zmazať?" @confirm="destroy" />
+            <button v-if="!editing" type="button" class="gros-submit alt" :disabled="form.processing" @click="submit(true)">+ Pridať a ďalšiu</button>
+            <button type="button" class="gros-submit" :disabled="form.processing" @click="submit(false)">
                 {{ editing ? submitLabel : 'Pridať' }}
             </button>
         </div>

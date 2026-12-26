@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import AccountModal from '@/components/gros/AccountModal.vue';
+import AddButton from '@/components/gros/AddButton.vue';
+import LedgerDays from '@/components/gros/LedgerDays.vue';
+import TimeChart from '@/components/gros/TimeChart.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import TxnTags from '@/components/gros/TxnTags.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
+import { addDays, dayName, daysBetween, today } from '@/lib/days';
 import { Head, Link } from '@inertiajs/vue3';
+import { ArrowLeftRight, ChevronLeft, Pencil } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
 interface AccountRef {
@@ -50,12 +56,8 @@ const props = defineProps<{
     transfersOut: number;
 }>();
 
-const transfersNet = computed(() => props.transfersIn - props.transfersOut);
-const hasTransfers = computed(() => props.transfersIn > 0 || props.transfersOut > 0);
+const { eur, eurS, catName, catColor, catGlyph, formatDate, inkOf, tintOf } = useGros();
 
-const { eur, eurS, gradient, soft, catName, catColor, catGlyph, hexToRgba, formatDate } = useGros();
-
-// Smer prevodu voči tomuto účtu
 // ── Vrátenie peňazí: nemá vlastnú kategóriu, patrí k svojmu nákupu ───────
 /** Kategória na ikonu — vrátenie si ju požičia od nákupu, ku ktorému patrí. */
 function iconCategory(t: Txn): number | null {
@@ -66,17 +68,75 @@ function purchaseName(t: Txn): string {
     return t.refund_for ? t.refund_for.note || catName(t.refund_for.category_id) : 'nákup';
 }
 function rowTitle(t: Txn): string {
+    if (t.type === 'transfer') return t.note || 'Prevod';
     if (t.refund_for_id) return t.note || `Vrátenie: ${purchaseName(t)}`;
     return t.note || catName(t.category_id);
 }
-
-function transferOut(t: Txn): boolean {
-    return t.account_id === props.account.id;
+function rowSub(t: Txn): string {
+    if (t.type === 'transfer') return t.account_id === props.account.id ? `Na účet ${t.to_account?.name ?? '—'}` : `Z účtu ${t.account?.name ?? '—'}`;
+    if (t.refund_for_id)
+        return `Vrátenie k nákupu ${purchaseName(t)}${t.refund_for ? ` (${eur(Number(t.refund_for.amount))}, ${formatDate(t.refund_for.date)})` : ''}`;
+    return t.note ? catName(t.category_id) : '';
 }
 
-const showModal = ref(false);
-const editTxn = ref<Txn | null>(null);
+/** O koľko transakcia zmenila zostatok tohto účtu. */
+function effect(t: Txn): number {
+    const amount = Number(t.amount);
+    if (t.type === 'transfer') return t.account_id === props.account.id ? -amount : amount;
+    return t.type === 'income' ? amount : -amount;
+}
+const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + eur(n);
+const daySum = (list: Txn[]) => signed(list.reduce((s, t) => s + effect(t), 0));
 
+// ── Zostatok spätne v čase ───────────────────────────────────────────────
+// Od dnešného zostatku sa odpočítavajú transakcie; pri dlhej histórii po týždňoch.
+const RANGES = [
+    { key: 90, label: '3M' },
+    { key: 365, label: '1R' },
+    { key: 0, label: 'Celé' },
+];
+const range = ref(90);
+const first = computed(() => props.transactions[props.transactions.length - 1]?.date.slice(0, 10) ?? today());
+const ranges = computed(() => {
+    const age = daysBetween(first.value, today());
+    return RANGES.filter((r) => r.key === 0 || r.key < age);
+});
+const span = computed(() => {
+    const age = Math.max(1, daysBetween(first.value, today()));
+    return range.value && range.value < age ? range.value : age;
+});
+const points = computed(() => {
+    const step = span.value > 120 ? 7 : 1;
+    const count = Math.ceil(span.value / step);
+    const out: { date: string; label: string; value: number }[] = [];
+    let balance = Number(props.account.balance);
+    let i = 0;
+    for (let k = 0; k <= count; k++) {
+        const date = addDays(today(), -k * step);
+        // transakcie po tomto dni sa v ňom ešte nestali; budúce už v zostatku sú
+        while (k > 0 && i < props.transactions.length && props.transactions[i].date.slice(0, 10) > date) balance -= effect(props.transactions[i++]);
+        const [y, m, d] = date.split('-').map(Number);
+        out.push({ date, label: span.value > 365 ? `${m}/${y}` : `${d}. ${m}.`, value: Math.round(balance * 100) / 100 });
+    }
+    return out.reverse();
+});
+const hover = ref<number | null>(null);
+const picked = ref<[number, number] | null>(null);
+const shown = computed(() => {
+    const all = points.value;
+    if (picked.value) {
+        const [a, b] = picked.value;
+        return { when: `${formatDate(all[a].date)} – ${formatDate(all[b].date)}`, value: all[b].value, change: all[b].value - all[a].value };
+    }
+    const at = hover.value ?? all.length - 1;
+    return { when: hover.value === null ? 'Zostatok dnes' : dayName(all[at].date), value: all[at].value, change: all[at].value - all[0].value };
+});
+
+const hasTransfers = computed(() => props.transfersIn > 0 || props.transfersOut > 0);
+
+const showModal = ref(false);
+const editAccount = ref(false);
+const editTxn = ref<Txn | null>(null);
 function addHere() {
     editTxn.value = null;
     showModal.value = true;
@@ -89,225 +149,156 @@ function editRow(t: Txn) {
 
 <template>
     <Head :title="account.name" />
-    <GrosLayout :title="account.name" :subtitle="account.type">
-        <div class="gros-rise">
-            <Link
-                href="/accounts"
-                style="
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                    color: #61637a;
-                    font-weight: 700;
-                    font-size: 13.5px;
-                    margin-bottom: 14px;
-                    width: fit-content;
-                "
-            >
-                <svg
-                    width="17"
-                    height="17"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.4"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                >
-                    <path d="M15 18l-6-6 6-6" />
-                </svg>
-                Späť na účty
-            </Link>
+    <GrosLayout :title="account.name" :subtitle="account.type === account.name ? '' : account.type">
+        <template #action>
+            <AddButton label="Pridať sem" @click="addHere" />
+        </template>
 
-            <div
-                style="border-radius: 20px; padding: 24px 26px; color: #fff"
-                :style="{ background: gradient(account.color), boxShadow: `0 16px 34px ${soft(account.color)}` }"
-            >
-                <div style="display: flex; align-items: center; gap: 14px">
+        <div class="g-page gros-rise">
+            <div class="crumbs">
+                <Link href="/accounts" class="back"><ChevronLeft :size="17" :stroke-width="2.4" /> Účty</Link>
+                <button type="button" class="g-btn" @click="editAccount = true"><Pencil :size="14" :stroke-width="2.2" /> Upraviť účet</button>
+            </div>
+
+            <section class="g-card">
+                <div class="top">
+                    <div aria-live="off">
+                        <p class="g-lead">{{ shown.when }}</p>
+                        <p class="g-hero" :class="{ 'g-bad': shown.value < 0 }">{{ eurS(shown.value) }}</p>
+                        <p v-if="points.length > 1" class="g-note">
+                            <span :class="shown.change < 0 ? 'g-bad' : 'g-good'">{{ signed(shown.change) }}</span>
+                            {{ picked ? 'vo vybranom úseku' : `od ${formatDate(points[0].date)}` }}
+                        </p>
+                    </div>
+                    <div v-if="ranges.length > 1" class="g-chips">
+                        <button v-for="r in ranges" :key="r.key" type="button" class="g-chip" :class="{ on: range === r.key }" @click="range = r.key">
+                            {{ r.label }}
+                        </button>
+                    </div>
+                </div>
+                <TimeChart
+                    v-if="transactions.length && points.length > 1"
+                    v-model:hover="hover"
+                    v-model:span="picked"
+                    :points="points"
+                    :height="210"
+                    :name="`Zostatok účtu ${account.name}`"
+                    :describe="(i) => `${formatDate(points[i].date)}\n${eurS(points[i].value)}`"
+                />
+                <p v-if="transactions.length" class="g-note foot">
+                    Staršie zostatky sú dopočítané z transakcií, ručné opravy zostatku v nich nie sú.
+                </p>
+            </section>
+
+            <section v-if="transactions.length" class="g-card totals">
+                <div class="g-stats">
+                    <div>
+                        <p>Príjmy</p>
+                        <p class="g-figure">{{ eur(income) }}</p>
+                    </div>
+                    <div>
+                        <p>Výdavky</p>
+                        <p class="g-figure">{{ eur(expense) }}</p>
+                    </div>
+                    <div v-if="hasTransfers">
+                        <p>Prevody sem</p>
+                        <p class="g-figure">{{ eur(transfersIn) }}</p>
+                    </div>
+                    <div v-if="hasTransfers">
+                        <p>Prevody odtiaľto</p>
+                        <p class="g-figure">{{ eur(transfersOut) }}</p>
+                    </div>
+                    <div>
+                        <p>Spolu za celý čas</p>
+                        <p class="g-figure" :class="{ 'g-bad': net + transfersIn - transfersOut < 0 }">
+                            {{ eurS(net + transfersIn - transfersOut) }}
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <LedgerDays v-slot="{ item: t }" :items="transactions" :total="daySum">
+                <button type="button" class="g-row" @click="editRow(t)">
+                    <span v-if="t.type === 'transfer'" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
+                        <ArrowLeftRight :size="18" :stroke-width="2.1" />
+                    </span>
                     <span
-                        class="font-display"
-                        style="
-                            width: 52px;
-                            height: 52px;
-                            border-radius: 15px;
-                            background: rgba(255, 255, 255, 0.22);
-                            display: flex;
-                            align-items: center;
-                            justify-content: center;
-                            font-weight: 800;
-                            font-size: 22px;
-                        "
-                        >{{ account.name[0] }}</span
+                        v-else
+                        class="g-avatar"
+                        :style="{ background: tintOf(catColor(iconCategory(t))), color: inkOf(catColor(iconCategory(t))) }"
+                        >{{ catGlyph(iconCategory(t)) }}</span
                     >
-                    <div style="min-width: 0">
-                        <div class="font-display" style="font-weight: 800; font-size: 23px; letter-spacing: -0.5px">{{ account.name }}</div>
-                        <div style="font-size: 13px; font-weight: 600; opacity: 0.9">{{ account.type }}</div>
-                    </div>
-                </div>
-                <div style="font-size: 13px; font-weight: 600; opacity: 0.9; margin-top: 18px">Aktuálny zostatok</div>
-                <div class="font-display" style="font-weight: 800; font-size: 34px; letter-spacing: -1.2px; margin-top: 4px">
-                    {{ eurS(Number(account.balance)) }}
-                </div>
-            </div>
-
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 14px; margin-top: 14px">
-                <div style="background: #fff; border-radius: 18px; padding: 18px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 12.5px; font-weight: 600; color: #8a8c9a">Príjmy na účte</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 21px; color: #2ba35a; margin-top: 6px">{{ eur(income) }}</div>
-                </div>
-                <div style="background: #fff; border-radius: 18px; padding: 18px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 12.5px; font-weight: 600; color: #8a8c9a">Výdavky z účtu</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 21px; color: #e8544e; margin-top: 6px">{{ eur(expense) }}</div>
-                </div>
-                <div v-if="hasTransfers" style="background: #fff; border-radius: 18px; padding: 18px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 12.5px; font-weight: 600; color: #8a8c9a">Prevody (netto)</div>
-                    <div
-                        class="font-display"
-                        style="font-weight: 800; font-size: 21px; margin-top: 6px"
-                        :style="{ color: transfersNet >= 0 ? '#2ba35a' : '#e8544e' }"
-                    >
-                        {{ eurS(transfersNet) }}
-                    </div>
-                    <div style="font-size: 11px; font-weight: 600; color: #9a9cab; margin-top: 4px">
-                        +{{ eur(transfersIn) }} · −{{ eur(transfersOut) }}
-                    </div>
-                </div>
-                <div style="background: #fff; border-radius: 18px; padding: 18px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 12.5px; font-weight: 600; color: #8a8c9a">Zostatok toku</div>
-                    <div
-                        class="font-display"
-                        style="font-weight: 800; font-size: 21px; margin-top: 6px"
-                        :style="{ color: net < 0 ? '#e8544e' : '#20212e' }"
-                    >
-                        {{ eurS(net) }}
-                    </div>
-                    <div v-if="hasTransfers" style="font-size: 11px; font-weight: 600; color: #9a9cab; margin-top: 4px">len príjmy − výdavky</div>
-                </div>
-                <div style="background: #fff; border-radius: 18px; padding: 18px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                    <div style="font-size: 12.5px; font-weight: 600; color: #8a8c9a">Transakcie</div>
-                    <div class="font-display" style="font-weight: 800; font-size: 21px; margin-top: 6px">{{ transactions.length }}</div>
-                </div>
-            </div>
-
-            <div style="display: flex; align-items: center; justify-content: space-between; margin: 22px 2px 12px">
-                <div class="font-display" style="font-weight: 700; font-size: 17px">Transakcie účtu</div>
-                <button
-                    type="button"
-                    style="display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; padding: 9px 13px; border-radius: 11px"
-                    :style="{ background: hexToRgba(account.color, 0.14), color: account.color }"
-                    @click="addHere"
-                >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-                        <path d="M12 5v14M5 12h14" />
-                    </svg>
-                    Pridať sem
-                </button>
-            </div>
-
-            <div style="background: #fff; border-radius: 20px; padding: 8px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                <div
-                    v-for="t in transactions"
-                    :key="t.id"
-                    style="display: flex; align-items: center; gap: 13px; padding: 13px 14px; border-radius: 14px; cursor: pointer"
-                    @click="editRow(t)"
-                >
-                    <!-- Prevod -->
-                    <template v-if="t.type === 'transfer'">
-                        <span
-                            style="
-                                width: 42px;
-                                height: 42px;
-                                border-radius: 13px;
-                                display: flex;
-                                align-items: center;
-                                justify-content: center;
-                                flex-shrink: 0;
-                                background: #eef1f6;
-                                color: #64748b;
-                            "
-                        >
-                            <svg
-                                width="20"
-                                height="20"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2.2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <path d="M7 8h13l-3-3M17 16H4l3 3" />
-                            </svg>
+                    <span class="grow">
+                        <span class="title">
+                            <span class="name">{{ rowTitle(t) }}</span>
+                            <TxnTags
+                                v-if="t.type !== 'transfer'"
+                                :event-id="t.event_id"
+                                :source="t.source"
+                                :excluded="t.excluded_from_analytics"
+                                :reason="t.exclusion_reason"
+                                :is-refund="!!t.refund_for_id"
+                                :refunded-amount="Number(t.refunded_amount ?? 0)"
+                                :amount="Number(t.amount)"
+                            />
                         </span>
-                        <div style="flex: 1; min-width: 0">
-                            <div style="font-size: 14.5px; font-weight: 700">{{ t.note || 'Prevod' }}</div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 500">
-                                {{ transferOut(t) ? 'Na účet ' + (t.to_account?.name ?? '—') : 'Z účtu ' + (t.account?.name ?? '—') }} ·
-                                {{ formatDate(t.date) }}
-                            </div>
-                        </div>
-                        <div
-                            style="font-size: 15px; font-weight: 800; white-space: nowrap"
-                            :style="{ color: transferOut(t) ? '#e8544e' : '#2ba35a' }"
-                        >
-                            {{ transferOut(t) ? '− ' : '+ ' }}{{ eur(Number(t.amount)) }}
-                        </div>
-                    </template>
-                    <!-- Príjem / výdavok -->
-                    <template v-else>
-                        <span
-                            style="
-                                width: 42px;
-                                height: 42px;
-                                border-radius: 13px;
-                                display: flex;
-                                align-items: center;
-                                justify-content: center;
-                                font-weight: 800;
-                                font-size: 16px;
-                                flex-shrink: 0;
-                            "
-                            :style="{ background: hexToRgba(catColor(iconCategory(t)), 0.14), color: catColor(iconCategory(t)) }"
-                            >{{ catGlyph(iconCategory(t)) }}</span
-                        >
-                        <div style="flex: 1; min-width: 0">
-                            <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap">
-                                <span style="font-size: 14.5px; font-weight: 700">{{ rowTitle(t) }}</span>
-                                <TxnTags
-                                    :event-id="t.event_id"
-                                    :source="t.source"
-                                    :excluded="t.excluded_from_analytics"
-                                    :reason="t.exclusion_reason"
-                                    :is-refund="!!t.refund_for_id"
-                                    :refunded-amount="Number(t.refunded_amount ?? 0)"
-                                    :amount="Number(t.amount)"
-                                />
-                            </div>
-                            <div style="font-size: 12px; color: #9a9cab; font-weight: 500">
-                                <template v-if="t.refund_for_id">
-                                    Vrátenie k nákupu {{ purchaseName(t)
-                                    }}<template v-if="t.refund_for">
-                                        ({{ eur(Number(t.refund_for.amount)) }}, {{ formatDate(t.refund_for.date) }})</template
-                                    >
-                                </template>
-                                <template v-else>{{ catName(t.category_id) }}</template>
-                                · {{ formatDate(t.date) }}
-                            </div>
-                        </div>
-                        <div
-                            style="font-size: 15px; font-weight: 800; white-space: nowrap"
-                            :style="{ color: t.type === 'income' ? '#2ba35a' : '#e8544e' }"
-                        >
-                            {{ t.type === 'income' ? '+ ' : '− ' }}{{ eur(Number(t.amount)) }}
-                        </div>
-                    </template>
-                </div>
-                <div v-if="!transactions.length" style="padding: 40px 16px; text-align: center; color: #b0b2bd; font-weight: 600; font-size: 14px">
-                    Žiadne transakcie na tomto účte
-                </div>
+                        <span v-if="rowSub(t)" class="sub">{{ rowSub(t) }}</span>
+                    </span>
+                    <span class="sum" :class="{ 'g-good': effect(t) > 0 }">{{ signed(effect(t)) }}</span>
+                </button>
+            </LedgerDays>
+
+            <div v-if="!transactions.length" class="g-card g-empty" style="margin-top: 14px">
+                <strong>Na tomto účte sa ešte nič nestalo</strong>
+                <p>Po prvej transakcii tu uvidíš, ako sa zostatok vyvíja.</p>
+                <button type="button" class="g-btn primary" @click="addHere">Pridať transakciu</button>
             </div>
         </div>
 
         <TransactionModal v-if="showModal" :accounts="accounts" :preset-account-id="account.id" :transaction="editTxn" @close="showModal = false" />
+        <AccountModal v-if="editAccount" :account="account" @close="editAccount = false" />
     </GrosLayout>
 </template>
+
+<style scoped>
+.crumbs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+.back {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 8px 6px 0;
+    color: var(--g-ink-2);
+    font-weight: 600;
+}
+.back:hover {
+    color: var(--g-ink);
+}
+.top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 14px;
+}
+.foot {
+    margin-top: 12px;
+}
+.totals {
+    margin-top: 14px;
+}
+.title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 8px;
+}
+.sub {
+    display: block;
+}
+</style>

@@ -74,11 +74,11 @@ function chip(active: boolean) {
         padding: '8px 14px',
         borderRadius: '11px',
         fontSize: '13px',
-        fontWeight: 700,
+        fontWeight: 600,
         cursor: 'pointer',
-        color: active ? '#fff' : '#61637a',
-        background: active ? primary.value : '#fff',
-        boxShadow: active ? 'none' : '0 2px 8px rgba(60,55,40,.05)',
+        color: active ? '#fff' : 'var(--g-ink-2)',
+        background: active ? primary.value : 'var(--g-chip, var(--g-card))',
+        boxShadow: active ? 'none' : 'var(--g-shadow-sm)',
     };
 }
 </script>
@@ -97,16 +97,24 @@ function chip(active: boolean) {
                 display: flex;
                 align-items: center;
                 gap: 4px;
-                background: #fff;
+                background: var(--g-chip, var(--g-card));
                 border-radius: 11px;
                 padding: 4px;
-                box-shadow: 0 2px 8px rgba(60, 55, 40, 0.05);
+                box-shadow: var(--g-shadow-sm);
                 margin-left: 4px;
             "
         >
             <button
                 type="button"
-                style="width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #61637a"
+                style="
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 8px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    color: var(--g-ink-2);
+                "
                 :disabled="period.key === 'month' ? !canPrevM : !canPrevY"
                 :style="{ opacity: (period.key === 'month' ? canPrevM : canPrevY) ? 1 : 0.3 }"
                 @click="period.key === 'month' ? stepMonth(-1) : stepYear(-1)"
@@ -124,7 +132,7 @@ function chip(active: boolean) {
                     <path d="M15 18l-6-6 6-6" />
                 </svg>
             </button>
-            <span v-if="period.key === 'month'" style="font-size: 13px; font-weight: 700; min-width: 96px; text-align: center; white-space: nowrap">{{
+            <span v-if="period.key === 'month'" style="font-size: 13px; font-weight: 600; min-width: 96px; text-align: center; white-space: nowrap">{{
                 stepperLabel
             }}</span>
             <select
@@ -132,7 +140,7 @@ function chip(active: boolean) {
                 :value="curYear"
                 style="
                     font-size: 13px;
-                    font-weight: 700;
+                    font-weight: 600;
                     min-width: 96px;
                     text-align: center;
                     background: transparent;
@@ -147,7 +155,15 @@ function chip(active: boolean) {
             </select>
             <button
                 type="button"
-                style="width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #61637a"
+                style="
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 8px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    color: var(--g-ink-2);
+                "
                 :disabled="period.key === 'month' ? !canNextM : !canNextY"
                 :style="{ opacity: (period.key === 'month' ? canNextM : canNextY) ? 1 : 0.3 }"
                 @click="period.key === 'month' ? stepMonth(1) : stepYear(1)"

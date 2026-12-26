@@ -17,7 +17,7 @@ const props = defineProps<{
     amount?: number;
 }>();
 
-const { eventById, hexToRgba } = useGros();
+const { eventById, inkOf, tintOf } = useGros();
 const event = computed(() => eventById(props.eventId));
 
 const autoLabel = computed(() => (props.source === 'loan' ? 'Automatická splátka úveru' : 'Automatická platba predplatného'));
@@ -31,8 +31,8 @@ const refundedLabel = computed(() =>
     <Link
         v-if="event"
         :href="`/events/${event.id}`"
-        style="font-size: 10.5px; font-weight: 800; padding: 3px 7px; border-radius: 7px; white-space: nowrap"
-        :style="{ background: hexToRgba(event.color, 0.14), color: event.color }"
+        style="font-size: 10.5px; font-weight: 600; padding: 3px 7px; border-radius: 7px; white-space: nowrap"
+        :style="{ background: tintOf(event.color), color: inkOf(event.color) }"
         title="Výdavok z udalosti — ráta sa ako jednorazový"
         @click.stop
     >
@@ -45,9 +45,9 @@ const refundedLabel = computed(() =>
             align-items: center;
             gap: 4px;
             font-size: 10.5px;
-            font-weight: 800;
-            color: #2a6ebd;
-            background: #eef6ff;
+            font-weight: 600;
+            color: var(--g-info);
+            background: var(--g-info-bg);
             padding: 3px 7px;
             border-radius: 7px;
             white-space: nowrap;
@@ -71,21 +71,45 @@ const refundedLabel = computed(() =>
     </span>
     <span
         v-if="isRefund"
-        style="font-size: 10.5px; font-weight: 800; color: #2ba35a; background: #eefaf1; padding: 3px 7px; border-radius: 7px; white-space: nowrap"
+        style="
+            font-size: 10.5px;
+            font-weight: 600;
+            color: var(--g-good);
+            background: var(--g-good-bg);
+            padding: 3px 7px;
+            border-radius: 7px;
+            white-space: nowrap;
+        "
         title="Vrátenie peňazí — znižuje pôvodný nákup, do príjmov sa neráta"
     >
         VRÁTENIE
     </span>
     <span
         v-else-if="refundedAmount"
-        style="font-size: 10.5px; font-weight: 800; color: #2ba35a; background: #eefaf1; padding: 3px 7px; border-radius: 7px; white-space: nowrap"
+        style="
+            font-size: 10.5px;
+            font-weight: 600;
+            color: var(--g-good);
+            background: var(--g-good-bg);
+            padding: 3px 7px;
+            border-radius: 7px;
+            white-space: nowrap;
+        "
         title="Časť tohto nákupu sa vrátila späť"
     >
         {{ refundedLabel }}
     </span>
     <span
         v-if="excluded"
-        style="font-size: 10.5px; font-weight: 800; color: #a06a1e; background: #fff2dd; padding: 3px 7px; border-radius: 7px; white-space: nowrap"
+        style="
+            font-size: 10.5px;
+            font-weight: 600;
+            color: var(--g-warn);
+            background: var(--g-warn-bg);
+            padding: 3px 7px;
+            border-radius: 7px;
+            white-space: nowrap;
+        "
         :title="reason ?? ''"
     >
         MIMO ANALÝZY

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import CategorySelect from '@/components/gros/CategorySelect.vue';
 import Modal from '@/components/gros/Modal.vue';
-import { useGros } from '@/composables/useGros';
 import { useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
@@ -23,7 +22,6 @@ interface AccountOption {
 const props = defineProps<{ subscription?: SubEdit | null; accounts: AccountOption[] }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { primary, primarySoft } = useGros();
 const editing = computed(() => !!props.subscription);
 const cycles = [
     { value: 'monthly', label: 'Mesačne' },
@@ -47,12 +45,14 @@ const form = useForm<{
 });
 
 function submit() {
-    form
-        .transform((d) => ({ ...d, amount: parseFloat(String(d.amount).replace(/\s/g, '').replace(',', '.')) || 0 }))
-        .submit(editing.value ? 'put' : 'post', editing.value ? `/subscriptions/${props.subscription!.id}` : '/subscriptions', {
+    form.transform((d) => ({ ...d, amount: parseFloat(String(d.amount).replace(/\s/g, '').replace(',', '.')) || 0 })).submit(
+        editing.value ? 'put' : 'post',
+        editing.value ? `/subscriptions/${props.subscription!.id}` : '/subscriptions',
+        {
             preserveScroll: true,
             onSuccess: () => emit('close'),
-        });
+        },
+    );
 }
 </script>
 
@@ -65,7 +65,7 @@ function submit() {
         <label class="gros-label">Suma</label>
         <div class="gros-amount-wrap" style="margin-bottom: 16px">
             <input v-model="form.amount" type="text" inputmode="decimal" placeholder="0,00" class="gros-amount" />
-            <span class="font-display" style="font-weight: 800; font-size: 22px; color: #b8b6ac">€</span>
+            <span class="font-display" style="font-weight: 700; font-size: 22px; color: var(--g-ink-4)">€</span>
         </div>
         <div style="display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap">
             <div style="flex: 1; min-width: 120px">
@@ -91,13 +91,7 @@ function submit() {
             <CategorySelect v-model="form.category_id" type="expense" />
         </div>
         <div v-else style="margin-bottom: 24px"></div>
-        <button
-            type="button"
-            style="width: 100%; color: #fff; font-weight: 800; font-size: 15px; padding: 15px; border-radius: 14px"
-            :style="{ background: primary, boxShadow: `0 10px 22px ${primarySoft}`, opacity: form.processing ? 0.7 : 1 }"
-            :disabled="form.processing"
-            @click="submit"
-        >
+        <button type="button" class="gros-submit" :disabled="form.processing" @click="submit">
             {{ editing ? 'Uložiť zmeny' : 'Pridať predplatné' }}
         </button>
     </Modal>

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import AddButton from '@/components/gros/AddButton.vue';
 import CategoryModal from '@/components/gros/CategoryModal.vue';
-import GrosLayout from '@/layouts/GrosLayout.vue';
+import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import { useGros } from '@/composables/useGros';
-import { Head, router } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import GrosLayout from '@/layouts/GrosLayout.vue';
 import type { Category } from '@/lib/gros';
+import { Head, router } from '@inertiajs/vue3';
+import { Plus } from 'lucide-vue-next';
+import { computed, ref } from 'vue';
 
 interface Group extends Category {
     children: Category[];
@@ -13,16 +15,44 @@ interface Group extends Category {
 
 const props = defineProps<{ groups: Group[]; txnCounts: Record<number, number> }>();
 
-const { hexToRgba } = useGros();
+const { inkOf, tintOf } = useGros();
 
-const expenseGroups = computed(() => props.groups.filter((g) => g.type === 'expense'));
-const incomeGroups = computed(() => props.groups.filter((g) => g.type === 'income'));
+/** Transakcie skupiny aj s jej podkategóriami. */
+const used = (c: Category | Group): number =>
+    (props.txnCounts[c.id] ?? 0) + ('children' in c ? c.children.reduce((s, x) => s + (props.txnCounts[x.id] ?? 0), 0) : 0);
+
+const search = ref('');
+const show = ref<'all' | 'used' | 'unused'>('all');
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+const matches = (c: Category) =>
+    fold(c.name).includes(fold(search.value.trim())) && (show.value === 'all' || (show.value === 'used') === used(c) > 0);
+/** Skupina ostane, keď sedí ona alebo niektorá podkategória; najpoužívanejšie idú prvé. */
+const visible = computed(() =>
+    props.groups
+        .map((g) => ({
+            ...g,
+            total: used(g),
+            children: (search.value.trim() && fold(g.name).includes(fold(search.value.trim())) && show.value === 'all'
+                ? [...g.children]
+                : g.children.filter(matches)
+            ).sort((a, b) => used(b) - used(a)),
+        }))
+        .filter((g) => g.children.length || matches(g))
+        .sort((a, b) => b.total - a.total),
+);
+const sections = computed(() =>
+    [
+        { label: 'Výdavky', groups: visible.value.filter((g) => g.type === 'expense') },
+        { label: 'Príjmy', groups: visible.value.filter((g) => g.type === 'income') },
+    ].filter((s) => s.groups.length),
+);
+const unusedCount = computed(() => props.groups.flatMap((g) => g.children).filter((c) => !used(c)).length);
 
 const modal = ref<{ mode: 'group' | 'child' | 'edit'; parent?: Category | null; category?: Category | null } | null>(null);
-const confirmId = ref<number | null>(null);
 
 function del(c: Category) {
-    router.delete(`/categories/${c.id}`, { preserveScroll: true, onSuccess: () => (confirmId.value = null) });
+    router.delete(`/categories/${c.id}`, { preserveScroll: true });
 }
 function glyph(c: Category) {
     return c.icon || (c.name[0] ?? '?');
@@ -31,69 +61,148 @@ function glyph(c: Category) {
 
 <template>
     <Head title="Kategórie" />
-    <GrosLayout title="Kategórie" subtitle="Spravuj svoje kategórie a podkategórie">
+    <GrosLayout title="Kategórie" subtitle="Najpoužívanejšie sú hore, kliknutím kategóriu upravíš">
         <template #action>
             <AddButton label="Pridať skupinu" @click="modal = { mode: 'group' }" />
         </template>
 
-        <div class="gros-rise">
-            <template v-for="(section, si) in [{ label: 'Výdavky', groups: expenseGroups }, { label: 'Príjmy', groups: incomeGroups }]" :key="si">
-                <div class="font-display" style="font-weight: 800; font-size: 18px; letter-spacing: -0.3px; margin: 8px 2px 12px" :style="{ marginTop: si === 0 ? '0' : '26px' }">{{ section.label }}</div>
+        <div class="g-page gros-rise">
+            <div class="bar">
+                <input v-model="search" type="search" placeholder="Hľadať kategóriu" aria-label="Hľadať kategóriu" class="gros-input" />
+                <div class="g-chips">
+                    <button
+                        v-for="o in [
+                            { k: 'all', l: 'Všetky' },
+                            { k: 'used', l: 'Používané' },
+                            { k: 'unused', l: `Nepoužité (${unusedCount})` },
+                        ] as const"
+                        :key="o.k"
+                        type="button"
+                        class="g-chip"
+                        :class="{ on: show === o.k }"
+                        @click="show = o.k"
+                    >
+                        {{ o.l }}
+                    </button>
+                </div>
+            </div>
 
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px">
-                    <div v-for="g in section.groups" :key="g.id" style="background: #fff; border-radius: 20px; padding: 18px; box-shadow: 0 4px 18px rgba(60, 55, 40, 0.05)">
-                        <!-- group header -->
-                        <div style="display: flex; align-items: center; gap: 11px">
-                            <span style="width: 42px; height: 42px; border-radius: 13px; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800; flex-shrink: 0" :style="{ background: hexToRgba(g.color, 0.16), color: g.color }">{{ glyph(g) }}</span>
-                            <div style="flex: 1; min-width: 0">
-                                <div style="font-size: 15.5px; font-weight: 800">{{ g.name }}</div>
-                                <div style="font-size: 12px; color: #9a9cab; font-weight: 600">{{ g.children.length }} podkategórií</div>
-                            </div>
-                            <button type="button" style="width: 32px; height: 32px; border-radius: 9px; background: #f5f4ef; color: #9a9cab; display: flex; align-items: center; justify-content: center" title="Upraviť" @click="modal = { mode: 'edit', category: g }">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-                            </button>
-                            <button type="button" style="width: 32px; height: 32px; border-radius: 9px; background: #f5f4ef; color: #c4c2ba; display: flex; align-items: center; justify-content: center" title="Zmazať" @click="confirmId = g.id">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></svg>
-                            </button>
-                        </div>
-
-                        <!-- delete confirm -->
-                        <div v-if="confirmId === g.id" style="margin-top: 12px; padding: 12px 14px; background: #fdeaea; border-radius: 12px; font-size: 12.5px; font-weight: 600; color: #c0453f">
-                            Zmazať skupinu aj s podkategóriami? Transakciám sa zruší kategória.
-                            <div style="display: flex; gap: 8px; margin-top: 10px">
-                                <button type="button" style="background: #e8544e; color: #fff; font-weight: 700; padding: 8px 14px; border-radius: 10px; font-size: 13px" @click="del(g)">Zmazať</button>
-                                <button type="button" style="background: #fff; color: #6a6c7a; font-weight: 700; padding: 8px 14px; border-radius: 10px; font-size: 13px" @click="confirmId = null">Nechať</button>
-                            </div>
-                        </div>
-
-                        <!-- children -->
-                        <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 12px">
-                            <div v-for="c in g.children" :key="c.id" style="display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 11px" @mouseenter="() => {}">
-                                <span style="width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 15px; flex-shrink: 0" :style="{ background: hexToRgba(c.color, 0.16), color: c.color }">{{ glyph(c) }}</span>
-                                <span style="flex: 1; font-size: 13.5px; font-weight: 600">{{ c.name }}</span>
-                                <span v-if="txnCounts[c.id]" style="font-size: 11px; font-weight: 700; color: #9a9cab; background: #f5f4ef; padding: 3px 8px; border-radius: 20px">{{ txnCounts[c.id] }}×</span>
-                                <button type="button" style="width: 28px; height: 28px; border-radius: 8px; color: #b8b6ac; display: flex; align-items: center; justify-content: center" title="Upraviť" @click="modal = { mode: 'edit', category: c }">
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+            <section v-for="section in sections" :key="section.label">
+                <h2 class="g-h2">{{ section.label }}</h2>
+                <div class="columns">
+                    <div v-for="g in section.groups" :key="g.id" class="g-card">
+                        <div class="g-row click head" @click="modal = { mode: 'edit', category: g }">
+                            <span class="g-avatar" :style="{ background: tintOf(g.color), color: inkOf(g.color) }">{{ glyph(g) }}</span>
+                            <button type="button" class="name grow">{{ g.name }}</button>
+                            <span class="tools" @click.stop>
+                                <button
+                                    type="button"
+                                    class="g-icon-btn"
+                                    :title="`Pridať podkategóriu do ${g.name}`"
+                                    :aria-label="`Pridať podkategóriu do ${g.name}`"
+                                    @click="modal = { mode: 'child', parent: g }"
+                                >
+                                    <Plus :size="16" :stroke-width="2.2" />
                                 </button>
-                                <button v-if="confirmId !== c.id" type="button" style="width: 28px; height: 28px; border-radius: 8px; color: #c4c2ba; display: flex; align-items: center; justify-content: center" title="Zmazať" @click="confirmId = c.id">
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></svg>
-                                </button>
-                                <template v-else>
-                                    <button type="button" style="font-size: 12px; font-weight: 700; color: #e8544e; padding: 4px 8px" @click="del(c)">Zmazať</button>
-                                    <button type="button" style="font-size: 12px; font-weight: 700; color: #9a9cab; padding: 4px 6px" @click="confirmId = null">Nie</button>
-                                </template>
-                            </div>
+                                <ConfirmDelete :label="`Zmazať skupinu ${g.name}`" question="Aj s podkategóriami?" @confirm="del(g)" />
+                            </span>
+                            <span class="sub count">{{ g.total || '' }}</span>
                         </div>
-
-                        <button type="button" style="display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 10px; padding: 10px; border-radius: 12px; border: 1.5px dashed #dcdace; color: #9a9cab; font-size: 13px; font-weight: 700" @click="modal = { mode: 'child', parent: g }">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
-                            Podkategória
-                        </button>
+                        <div
+                            v-for="c in g.children"
+                            :key="c.id"
+                            class="g-row click child"
+                            :class="{ idle: !used(c) }"
+                            @click="modal = { mode: 'edit', category: c }"
+                        >
+                            <span class="icon">{{ glyph(c) }}</span>
+                            <button type="button" class="grow">{{ c.name }}</button>
+                            <span class="tools" @click.stop>
+                                <ConfirmDelete
+                                    :label="`Zmazať kategóriu ${c.name}`"
+                                    :question="used(c) ? `${used(c)} transakcií ostane bez kategórie` : 'Naozaj zmazať?'"
+                                    @confirm="del(c)"
+                                />
+                            </span>
+                            <span class="sub count">{{ used(c) || '' }}</span>
+                        </div>
                     </div>
                 </div>
-            </template>
+            </section>
+
+            <div v-if="!sections.length" class="g-card g-empty">
+                <strong>Nič tu nie je</strong>
+                <p>{{ groups.length ? 'Skús iné slovo alebo zruš filter.' : 'Pridaj prvú skupinu, napríklad Jedlo alebo Bývanie.' }}</p>
+            </div>
         </div>
 
         <CategoryModal v-if="modal" :mode="modal.mode" :parent="modal.parent" :category="modal.category" @close="modal = null" />
     </GrosLayout>
 </template>
+
+<style scoped>
+.bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 22px;
+}
+.bar input {
+    width: 260px;
+    max-width: 100%;
+    background: var(--g-card);
+}
+section + section {
+    margin-top: 14px;
+}
+.columns {
+    columns: 3 270px;
+    column-gap: 14px;
+    margin-top: 12px;
+}
+.columns .g-card {
+    break-inside: avoid;
+    margin-bottom: 14px;
+    padding: 10px;
+}
+.g-row {
+    padding: 8px 10px;
+}
+.child {
+    min-height: 40px;
+}
+.child button.grow,
+.head .name {
+    text-align: left;
+}
+.icon {
+    width: 42px;
+    font-size: 17px;
+    text-align: center;
+}
+.idle .icon {
+    opacity: 0.55;
+}
+.idle button.grow {
+    color: var(--g-ink-3);
+}
+.count {
+    min-width: 26px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.tools {
+    display: flex;
+    gap: 2px;
+}
+@media (hover: hover) {
+    .tools {
+        opacity: 0;
+    }
+    .g-row:hover .tools,
+    .g-row:focus-within .tools {
+        opacity: 1;
+    }
+}
+</style>
