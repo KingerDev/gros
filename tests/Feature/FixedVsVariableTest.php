@@ -98,6 +98,29 @@ class FixedVsVariableTest extends TestCase
         $this->assertSame(550.0, $this->currentMonth()['fixed']);
     }
 
+    public function test_a_treatment_paid_in_uneven_parts_is_not_a_fixed_cost(): void
+    {
+        $today = CarbonImmutable::today()->startOfMonth();
+        foreach ([[2, 600], [1, 1_850], [1, 308], [0, 2_050]] as [$back, $amount]) {
+            $this->txn(['amount' => $amount, 'note' => 'Strojček', 'date' => $today->subMonths($back)->toDateString()]);
+        }
+
+        $this->assertSame(0.0, $this->currentMonth()['fixed']);
+        $this->assertSame(2_050.0, $this->currentMonth()['variable']);
+    }
+
+    public function test_regular_shopping_in_one_shop_is_not_a_fixed_cost(): void
+    {
+        $today = CarbonImmutable::today()->startOfMonth();
+        foreach ([2, 1, 0] as $back) {
+            foreach ([20, 21, 19] as $amount) {
+                $this->txn(['amount' => $amount, 'note' => 'Tesco', 'date' => $today->subMonths($back)->toDateString()]);
+            }
+        }
+
+        $this->assertSame(0.0, $this->currentMonth()['fixed']);
+    }
+
     public function test_a_refunded_loan_payment_only_counts_the_net(): void
     {
         // refunded_amount nie je fillable — udržiava ho tok vrátení, nie zápis

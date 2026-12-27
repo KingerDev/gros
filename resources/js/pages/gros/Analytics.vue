@@ -366,7 +366,8 @@ const yearRows = computed(() => props.years.map((y, i) => ({ ...y, delta: i > 0 
                     <p class="g-note">fixné {{ eur(fvShown.fixed) }}, voľné {{ eur(fvShown.variable) }}</p>
                     <MonthlyBars v-model:hover="fvHover" style="margin-top: 16px" :items="fvBars" :height="170" :bar-max="34" :tooltip="false" />
                     <p class="g-note" style="margin-top: 12px">
-                        Fixné sú splátky, predplatné a platby, ktoré sa opakujú aspoň tri mesiace. Čím je ich viac, tým menej sa dá uberať.
+                        Fixné sú splátky, predplatné a platby, ktoré chodia raz mesačne v podobnej sume aspoň tri mesiace. Čím je ich viac, tým menej
+                        sa dá uberať.
                     </p>
                 </section>
 

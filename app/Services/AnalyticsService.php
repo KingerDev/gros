@@ -341,8 +341,10 @@ class AnalyticsService
      * Fixné vs. voľné výdavky po mesiacoch. Za fixné považujeme:
      *  a) splátky úverov/lízingov a predplatné — tie appka generuje sama,
      *     takže o ich záväznosti vieme naisto už od prvej splátky;
-     *  b) ručne zapísané platby s rovnakou poznámkou aspoň v 3 rôznych
-     *     mesiacoch — nájom, energie a podobne, kde iný signál nemáme.
+     *  b) ručne zapísané platby s rovnakou poznámkou, ktoré chodia raz do
+     *     mesiaca v podobnej sume aspoň 3 mesiace — nájom, energie a podobne.
+     *     Samotná poznámka nestačí: obchod, kam chodíš nakupovať, ani liečba
+     *     zaplatená na tri rôzne veľké splátky nie sú záväzok.
      */
     public function fixedVsVariable(User $user, int $months = 12): array
     {
@@ -359,14 +361,18 @@ class AnalyticsService
                 'committed' => in_array($t->source, ['loan', 'subscription'], true),
             ]);
 
-        $recurring = $rows->filter(fn ($r) => $r['key'] !== '')
+        // poznámka → obvyklá suma
+        $similar = fn ($r, float $usual) => abs($r['amount'] - $usual) <= $usual * 0.25;
+        $recurring = $rows->filter(fn ($r) => $r['key'] !== '' && ! $r['committed'] && $r['amount'] > 0)
             ->groupBy('key')
-            ->filter(fn ($g) => $g->pluck('ym')->unique()->count() >= 3)
-            ->keys()
+            // jedna platba navyše je ešte v poriadku (nájom zaplatený dopredu)
+            ->filter(fn ($g) => $g->count() <= $g->pluck('ym')->unique()->count() + 1)
+            ->map(fn ($g) => $this->classifier->median($g->pluck('amount')->map(fn ($a) => (float) $a)->all()))
+            ->filter(fn ($usual, $key) => $rows->filter(fn ($r) => $r['key'] === (string) $key && $similar($r, $usual))
+                ->pluck('ym')->unique()->count() >= 3)
             ->all();
-        $recurring = array_flip($recurring);
 
-        $isFixed = fn ($r) => $r['committed'] || isset($recurring[$r['key']]);
+        $isFixed = fn ($r) => $r['committed'] || (isset($recurring[$r['key']]) && $similar($r, $recurring[$r['key']]));
 
         $series = [];
         for ($i = 0; $i < $months; $i++) {
