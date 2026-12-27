@@ -109,7 +109,10 @@ class DataQuery
             return collect((array) $value)->contains(fn ($v) => $this->compare($actual, $v) === 0);
         }
         if ($op === 'contains') {
-            return $actual !== null && Str::contains($this->fold((string) $actual), $this->fold((string) (is_scalar($value) ? $value : '')));
+            // zoznam slov = stačí jedno z nich; tá istá vec má na bločkoch rôzne mená
+            $words = array_map(fn ($v) => $this->fold((string) $v), array_filter((array) $value, 'is_scalar'));
+
+            return $actual !== null && Str::contains($this->fold((string) $actual), $words);
         }
         if ($actual === null) {
             // prázdna hodnota sa rovná len prázdnej a nie je väčšia ani menšia než čokoľvek

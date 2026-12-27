@@ -2,6 +2,7 @@
 
 namespace App\Services\Assistant;
 
+use App\Models\Category;
 use App\Models\Loan;
 use App\Models\Transaction;
 use App\Models\User;
@@ -24,6 +25,7 @@ use App\Support\DefaultCategories;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -60,6 +62,8 @@ class AssistantData
                 'is_refund' => 'true = prijaté vrátenie peňazí za skorší nákup',
                 'is_investment' => 'true = vklad do portfólia alebo iný presun, nie spotreba',
                 'has_receipt' => 'true = má priložený doklad s položkami',
+                'automatic' => 'true = zapísala ju aplikácia sama (predplatné alebo splátka úveru)',
+                'excluded_reason' => 'prečo ju používateľ vylúčil z analýz',
             ],
         ],
         'receipt_items' => [
@@ -72,6 +76,7 @@ class AssistantData
                 'category' => 'kategória položky',
                 'category_group' => 'skupina kategórií položiek',
                 'merchant' => 'obchod',
+                'purchase_category' => 'do ktorej kategórie transakcií zaradil celý nákup, v ktorom položka bola',
                 'kind' => 'item (tovar) | deposit (záloha za obal) | discount (zľava na celý nákup)',
                 'quantity' => 'množstvo po odrátaní vrátených kusov',
                 'unit' => 'jednotka (ks, kg, l)',
@@ -127,7 +132,7 @@ class AssistantData
         'profile' => 'miera úspor a finančný profil',
         'spending_plan' => 'koľko ešte možno tento mesiac minúť',
         'events' => 'udalosti (dovolenky…) a koľko stáli',
-        'categories' => 'strom kategórií transakcií a zoznam účtov — presné názvy na filtrovanie',
+        'categories' => 'účty a strom kategórií: presné názvy, koľkokrát ktorú použil a aké poznámky v nej bývajú — na filtrovanie aj na výber kategórie',
     ];
 
     protected const WEEKDAYS = [1 => 'pondelok', 'utorok', 'streda', 'štvrtok', 'piatok', 'sobota', 'nedeľa'];
@@ -236,6 +241,8 @@ class AssistantData
                     'is_refund' => $t->refund_for_id !== null,
                     'is_investment' => $t->category_id !== null && isset($savings[$t->category_id]),
                     'has_receipt' => (bool) $t->receipt_exists,
+                    'automatic' => in_array($t->source, ['subscription', 'loan'], true),
+                    'excluded_reason' => $t->excluded_from_analytics ? $t->exclusion_reason : null,
                 ];
             });
     }
@@ -251,6 +258,10 @@ class AssistantData
             }
         }
 
+        $locale = app()->getLocale();
+        $purchases = $user->transactions()->has('receipt')->with('category:id,name')->get(['id', 'category_id'])
+            ->mapWithKeys(fn (Transaction $t) => [$t->id => $t->category ? DefaultCategories::displayName($t->category->name, $locale) : null]);
+
         return $this->items->rows($user)->map(fn (array $r) => [
             'date' => $r['date'],
             'month' => substr($r['date'], 0, 7),
@@ -259,6 +270,7 @@ class AssistantData
             'category' => $labels[$r['category']] ?? $r['category'],
             'category_group' => $groups[$r['category']] ?? null,
             'merchant' => $r['merchant'],
+            'purchase_category' => $purchases[$r['transaction_id']] ?? null,
             'kind' => $r['kind'],
             'quantity' => round($r['kept_quantity'], 3),
             'unit' => $r['unit'],
@@ -362,13 +374,28 @@ class AssistantData
     {
         $locale = app()->getLocale();
         $all = $user->categories()->orderBy('position')->get(['id', 'parent_id', 'name', 'type']);
+        $moves = array_flip($this->classifier->savingsCategoryIds($user));
+        $notes = $user->transactions()->whereNotNull('category_id')->orderByDesc('date')->get(['category_id', 'note'])->groupBy('category_id');
+
+        // príklady sú jeho vlastné zvyky — asistent podľa nich radí, kam čo patrí
+        $habits = function (Category $c) use ($moves, $notes) {
+            $rows = $notes->get($c->id, collect());
+
+            return ['used' => $rows->count()] + array_filter([
+                'usual_notes' => $rows->pluck('note')->filter()->countBy()->sortDesc()->keys()->take(4)
+                    ->map(fn ($n) => Str::limit((string) $n, 40))->all(),
+                'only_moves_money' => isset($moves[$c->id]),
+            ]);
+        };
 
         return [
             'accounts' => $user->accounts()->orderBy('name')->pluck('name'),
             'category_groups' => $all->whereNull('parent_id')->map(fn ($g) => [
                 'group' => DefaultCategories::displayName($g->name, $locale),
                 'type' => $g->type,
-                'categories' => $all->where('parent_id', $g->id)->map(fn ($c) => DefaultCategories::displayName($c->name, $locale))->values(),
+                ...$habits($g),
+                'categories' => $all->where('parent_id', $g->id)
+                    ->map(fn ($c) => ['name' => DefaultCategories::displayName($c->name, $locale)] + $habits($c))->values(),
             ])->values(),
         ];
     }

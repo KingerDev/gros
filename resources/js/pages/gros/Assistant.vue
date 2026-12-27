@@ -16,7 +16,8 @@ const examples = [
     'Prečo som minulý mesiac minul viac než zvyčajne?',
     'V ktorom obchode kupujem kávu najlacnejšie?',
     'Ako sa mi tento rok darí s investíciami?',
-    'Koľko ma mesačne stoja predplatné a splátky?',
+    'Ako zapíšem, keď mi niekto preplatí časť nákupu?',
+    'Do akej kategórie patrí darček pre kamaráta?',
 ];
 
 // Rozhovor žije len v otvorenej stránke — server si ho neukladá
@@ -135,7 +136,7 @@ function blocks(text: string): Block[] {
 
 <template>
     <Head title="Asistent" />
-    <GrosLayout title="Asistent" subtitle="Odpovedá z tvojich dát, nič nemení a rozhovor neukladá">
+    <GrosLayout title="Asistent" subtitle="Pozná tvoje dáta aj appku, nič nemení a rozhovor neukladá">
         <template v-if="turns.length" #action>
             <button type="button" class="g-btn" @click="reset">Nový rozhovor</button>
         </template>

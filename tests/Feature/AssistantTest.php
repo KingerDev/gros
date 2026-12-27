@@ -13,6 +13,7 @@ use App\Services\Assistant\AssistantClient;
 use App\Services\Assistant\AssistantData;
 use App\Services\Assistant\AssistantException;
 use App\Services\Assistant\DataQuery;
+use App\Services\Assistant\RecordingGuide;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -219,6 +220,61 @@ class AssistantTest extends TestCase
         $this->actingAs($this->user)->get('/assistant')->assertOk();
     }
 
+    public function test_guide_explains_how_to_record_a_situation(): void
+    {
+        $this->fakeModel([
+            $this->toolCall('guide', ['topics' => ['preplatene_niekym', 'neexistuje']]),
+            $this->answer('Spáruj to ako **Vrátenie peňazí**.'),
+        ]);
+
+        $this->actingAs($this->user)->postJson('/assistant/ask', ['question' => 'Ocino mi prispel na zubára, ako to zapíšem?'])
+            ->assertOk()
+            ->assertJsonPath('steps.0', 'Návod na zapisovanie: preplatený výdavok');
+
+        $guide = json_decode($this->toolResult()['content'], true);
+        $this->assertSame(['preplatene_niekym'], array_keys($guide['topics']));
+        $this->assertStringContainsString('Spárovať príjem', $guide['topics']['preplatene_niekym']);
+        $this->assertNotEmpty($guide['basics']);
+
+        // bez platnej témy radšej celý návod než nič
+        $this->assertSame(array_keys(RecordingGuide::TOPICS), array_keys(RecordingGuide::read([])['topics']));
+        $this->assertSame(array_keys(RecordingGuide::TOPICS), array_keys(RecordingGuide::LABELS));
+    }
+
+    /** Návod nesmie posielať na tlačidlo, ktoré sa medzitým premenovalo. */
+    public function test_guide_names_only_what_the_app_really_shows(): void
+    {
+        $shown = file_get_contents(config_path('gros.php')).file_get_contents(resource_path('js/lib/nav.ts'));
+        foreach (['js/pages/gros', 'js/components/gros'] as $dir) {
+            foreach (glob(resource_path($dir).'/*.vue') as $file) {
+                $shown .= file_get_contents($file);
+            }
+        }
+
+        $guide = RecordingGuide::BASICS.implode("\n", RecordingGuide::TOPICS);
+        preg_match_all('/„([^"]+)"/u', $guide, $quoted);
+        $this->assertGreaterThan(10, count($quoted[1]));
+        foreach (array_unique($quoted[1]) as $label) {
+            $this->assertStringContainsString($label, $shown, "Návod spomína „{$label}\", v aplikácii to nie je.");
+        }
+    }
+
+    public function test_categories_show_own_habits(): void
+    {
+        $this->txn(['note' => 'Lidl']);
+        $this->txn(['note' => 'Billa']);
+        $this->txn(['note' => 'Lidl']);
+        $loans = Category::create(['user_id' => $this->user->id, 'name' => 'Pôžičky', 'type' => 'income', 'is_savings' => true, 'color' => '#000000', 'position' => 2]);
+        $other = User::factory()->create();
+        $this->txn(['note' => 'Cudzie', 'category_id' => $this->food->id], $other);
+
+        $groups = collect(app(AssistantData::class)->overview($this->user, 'categories')['category_groups'])->keyBy('group');
+
+        $this->assertSame(['name' => 'Potraviny', 'used' => 3, 'usual_notes' => ['Lidl', 'Billa']], $groups['Jedlo']['categories'][0]);
+        $this->assertTrue($groups[$loans->name]['only_moves_money']);
+        $this->assertSame(0, $groups[$loans->name]['used']);
+    }
+
     public function test_datasets_expose_documented_fields(): void
     {
         $shop = $this->txn(['amount' => 9, 'note' => 'Kaufland']);
@@ -242,6 +298,9 @@ class AssistantTest extends TestCase
         $this->assertFalse($txns['income']['counted']);
         $this->assertTrue($txns['income']['is_refund']);
 
+        // pri položke vidno, kam zaradil celý nákup — podľa toho sa radí, kam ju dať nabudúce
+        $this->assertSame(['Potraviny'], $data->dataset($this->user, 'receipt_items')->pluck('purchase_category')->unique()->values()->all());
+
         // „kava" bez diakritiky nájde Kávu; priemerná cena podľa obchodu
         $result = app(DataQuery::class)->run($data->dataset($this->user, 'receipt_items'), array_keys(AssistantData::DATASETS['receipt_items']['fields']), [
             'filters' => [['field' => 'name', 'op' => 'contains', 'value' => 'kava']],
@@ -250,6 +309,12 @@ class AssistantTest extends TestCase
             'sort' => [['by' => 'avg_unit_price', 'dir' => 'asc']],
         ]);
         $this->assertSame([['merchant' => 'Kaufland', 'avg_unit_price' => 6.0, 'sum_total' => 6.0]], $result['rows']);
+
+        // viac pomenovaní naraz: stačí, keď sedí jedno
+        $names = app(DataQuery::class)->run($data->dataset($this->user, 'receipt_items'), array_keys(AssistantData::DATASETS['receipt_items']['fields']), [
+            'filters' => [['field' => 'name', 'op' => 'contains', 'value' => ['jacobs', 'rozok']]],
+        ]);
+        $this->assertSame(2, $names['matched_rows']);
 
         Budget::create(['user_id' => $this->user->id, 'category_id' => $this->food->id, 'limit_amount' => 150, 'period' => 'month']);
         foreach (array_keys(AssistantData::OVERVIEWS) as $name) {

@@ -47,10 +47,13 @@ class ClaudeAssistantClient implements AssistantClient
             throw new AssistantException('Služba neodpovedá, skús to znova.', previous: $e);
         }
 
-        // bloky späť do tvaru, v akom prišli po sieti — rovnaký tvar sa posiela v ďalšom kole
-        return [
-            'stop_reason' => $message->stopReason,
-            'content' => json_decode(json_encode($message->content), true) ?: [],
-        ];
+        // bloky späť do tvaru, v akom prišli po sieti — rovnaký tvar sa posiela v ďalšom kole;
+        // prázdny vstup nástroja musí ostať objektom, zoznam by API odmietlo
+        $content = array_map(
+            fn (array $b) => ($b['input'] ?? null) === [] ? [...$b, 'input' => (object) []] : $b,
+            json_decode(json_encode($message->content), true) ?: [],
+        );
+
+        return ['stop_reason' => $message->stopReason, 'content' => $content];
     }
 }

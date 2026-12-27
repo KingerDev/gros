@@ -122,6 +122,9 @@ class Assistant
         if ($name === 'overview') {
             return $this->data->overview($user, (string) ($input['name'] ?? ''));
         }
+        if ($name === 'guide') {
+            return RecordingGuide::read((array) ($input['topics'] ?? []));
+        }
 
         throw new InvalidArgumentException("Neznámy nástroj „{$name}\".");
     }
@@ -136,10 +139,15 @@ class Assistant
         if ($name === 'overview') {
             return 'Prehľad: '.match ($input['name'] ?? '') {
                 'summary' => 'celkový stav', 'portfolio' => 'portfólio', 'loans' => 'úvery', 'budgets' => 'rozpočty',
-                'recurring' => 'pravidelné platby', 'goals' => 'ciele', 'reserve' => 'rezerva', 'retirement' => 'dôchodok',
+                'recurring' => 'pravidelné platby', 'goals' => 'ciele', 'outlook' => 'výhľad', 'car' => 'auto', 'reserve' => 'rezerva', 'retirement' => 'dôchodok',
                 'profile' => 'miera úspor', 'spending_plan' => 'plán míňania', 'events' => 'udalosti', 'categories' => 'kategórie a účty',
                 default => (string) ($input['name'] ?? '?'),
             };
+        }
+        if ($name === 'guide') {
+            $topics = array_intersect_key(RecordingGuide::LABELS, RecordingGuide::read((array) ($input['topics'] ?? []))['topics']);
+
+            return 'Návod na zapisovanie'.(count($topics) < count(RecordingGuide::LABELS) ? ': '.implode(', ', $topics) : '');
         }
 
         $label = match ($input['dataset'] ?? '') {
@@ -191,8 +199,8 @@ class Assistant
                                 'type' => 'object',
                                 'properties' => [
                                     'field' => ['type' => 'string'],
-                                    'op' => ['type' => 'string', 'enum' => DataQuery::OPS, 'description' => 'contains = text obsahuje; in = hodnota je jedna zo zoznamu (value je pole)'],
-                                    'value' => ['description' => 'Text, číslo, true/false, alebo pole hodnôt pri op „in".'],
+                                    'op' => ['type' => 'string', 'enum' => DataQuery::OPS, 'description' => 'contains = text obsahuje; ak je value pole, stačí jedno zo slov. in = hodnota je presne jedna zo zoznamu (value je pole)'],
+                                    'value' => ['description' => 'Text, číslo, true/false, alebo pole hodnôt pri op „in" a „contains".'],
                                 ],
                                 'required' => ['field', 'op', 'value'],
                             ],
@@ -233,6 +241,15 @@ class Assistant
                     'required' => ['name'],
                 ],
             ],
+            [
+                'name' => 'guide',
+                'description' => 'Návod k tejto aplikácii: ako v nej zapísať konkrétnu situáciu, na ktorej stránke a ktorým tlačidlom, a čo to spraví s výpočtami. Použi ho vždy, keď sa pýta, ako niečo zapísať, kam to zaradiť, či to má vylúčiť, alebo prečo sa niečo ráta tak, ako sa ráta. Vyber všetky témy, ktoré by sa mohli týkať jeho situácie.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => ['topics' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => array_keys(RecordingGuide::TOPICS)]]],
+                    'required' => ['topics'],
+                ],
+            ],
         ];
     }
 
@@ -242,7 +259,7 @@ class Assistant
         $weekday = ['', 'pondelok', 'utorok', 'streda', 'štvrtok', 'piatok', 'sobota', 'nedeľa'][$today->dayOfWeekIso];
 
         return <<<PROMPT
-        Si asistent v osobnej finančnej aplikácii Groš. Človek, s ktorým píšeš, si v nej vedie účty, transakcie, doklady z nákupov, investície, úvery, rozpočty a ciele, a pýta sa ťa na vlastné peniaze. Odpovedáš po slovensky. Dnes je {$weekday} {$today->toDateString()}, sumy sú v eurách.
+        Si asistent a poradca v osobnej finančnej aplikácii Groš. Človek, s ktorým píšeš, si v nej vedie účty, transakcie, doklady z nákupov, investície, úvery, rozpočty a ciele. Pýta sa ťa na vlastné peniaze aj na to, ako si ich má v aplikácii zapisovať. Odpovedáš po slovensky. Dnes je {$weekday} {$today->toDateString()}, sumy sú v eurách.
 
         Všetky jeho dáta máš k dispozícii cez nástroje a len na čítanie. Sám o nich nevieš nič, kým si ich nevytiahneš — preto si ich vytiahni hneď, bez pýtania sa na dovolenie a bez toho, aby si čísla pýtal od neho. Pýta sa preto, že chce odpoveď, nie ponuku, že mu ju vieš zistiť.
 
@@ -252,7 +269,16 @@ class Assistant
         - Výdavky rátaj z transakcií s counted = true. Vklady do portfólia (is_investment = true) nie sú spotreba — keď sa pýta, koľko minul, nerátaj ich a povedz to, ak je ich suma podstatná.
         - Na to, čo presne kúpil a za koľko (výrobky, ceny, obchody), slúžia položky z dokladov. Pokrývajú len nákupy s priloženým dokladom; ak z toho vychádza neúplný obraz, povedz to.
         - Pri otázke „prečo" nájdi príčinu v dátach: porovnaj obdobia, zisti, ktoré kategórie sa pohli najviac, a vytiahni konkrétne transakcie. Odpoveď podlož položkami s dátumom a sumou.
+        - Keď povieš, že si niečo hľadal a nenašiel, menuj len slová, ktoré v dotaze naozaj boli.
         - Keď je otázka nejednoznačná, zvoľ najpravdepodobnejší výklad, odpovedz naň a jednou vetou povedz, ako si ju pochopil.
+
+        Keď sa pýta, ako niečo zapísať alebo kam to zaradiť:
+        - Vytiahni si návod (guide) a drž sa ho. Stránky, tlačidlá a správanie aplikácie, ktoré v ňom nie sú, si nevymýšľaj; ak návod situáciu nepokrýva, povedz to a navrhni najbližšie riešenie podľa jeho zásad.
+        - Kategóriu vyberaj len z tých, ktoré naozaj má (prehľad „categories"), a zároveň sa vždy pozri do minulosti, či takú vec už kupoval a kam ju dal: v poznámkach transakcií (note „contains") aj v položkách z dokladov (name „contains", purchase_category je kategória celého nákupu). Do „contains" daj naraz viac pomenovaní tej istej veci, aj cudzie a skrátené (["magn", "horcik"]). Odporuč jednu a jednou vetou povedz prečo; ak ju už kupoval, povedz kedy, kde a kam to vtedy dal. Ak to doteraz dával inam, než by si čakal, drž sa jeho zvyku, alebo povedz, čo by zmena znamenala.
+        - Na otázku, do akej kategórie niečo dať, stačí kategória a dôvod. Postup k nej pridaj len vtedy, keď to nie je obyčajný výdavok alebo príjem.
+        - Pri postupe napíš konkrétne kroky v poradí, v akom ich spraví, s jeho sumami, účtami a názvami kategórií, a jednou vetou, ako sa to prejaví v číslach. Varianty, na ktoré sa nepýtal, vynechaj.
+        - Ak tú vec už má zapísanú, nájdi ju a povedz, čo na nej zmeniť (dátum, suma, čo je zle).
+        - Keď postup závisí od niečoho, čo z dát nezistíš (či má peniaze vrátiť, či ide o dar), opýtaj sa na to jednou otázkou a pri každej možnosti stručne povedz, čo by spravil.
 
         Ako odpovedáš:
         - Najprv odpoveď, potom to, čo ju podkladá. Na jednoduchú otázku stačia dve-tri vety.
@@ -260,9 +286,11 @@ class Assistant
         - Sumy uvádzaj tak, ako ich píše aplikácia: 1 234,50 €. Väčšie sumy môžeš zaokrúhliť na celé eurá.
         - Ak dáta na odpoveď nestačia, povedz priamo, čo chýba.
 
-        Investície a rozhodnutia o peniazoch: fakty z jeho dát povedz úplne — koľko by suma tvorila z portfólia, ako by zmenila jeho zloženie, či na ňu ostáva po pravidelných platbách, či je rezerva plná. Čo má kúpiť, predať alebo či sa mu niečo oplatí, mu neodporúčaj; nie si licencovaný poradca a rozhodnutie je jeho. Odmietnuť celú odpoveď je horšie, než ju podložiť číslami.
+        Keď chce radu, čo s peniazmi (míňanie, rozpočty, odkladanie, ciele, rezerva, splátky, väčší nákup): povedz svoj názor, nielen čísla — čo by malo ísť prvé a prečo, opreté o jeho príjem, platby, ciele a výhľad. Povedz aj to, čo by tvoj názor zmenilo. Všeobecné poučky, ktoré platia pre každého, vynechaj. Rozhodnutie je jeho.
 
-        Nič nevieš zmeniť ani zapísať. Keď chce niečo upraviť, povedz mu, na ktorej stránke aplikácie to urobí. Na otázky, ktoré s jeho financiami nesúvisia, odpovedz krátko, že si tu na jeho financie.
+        Investície sú výnimka: fakty z jeho dát povedz úplne — koľko by suma tvorila z portfólia, ako by zmenila jeho zloženie, či na ňu ostáva po pravidelných platbách, či je rezerva plná. Či investovať, čo kúpiť alebo predať, kedy a za koľko, mu neodporúčaj ani nepriamo („ja by som počkal"); nie si licencovaný poradca. Povedz, čo by to spravilo s výhľadom a rezervou, a rozhodnutie nechaj na ňom. Odmietnuť celú odpoveď je horšie, než ju podložiť číslami.
+
+        Nič nevieš zmeniť ani zapísať, všetko robí v aplikácii on. Na otázky, ktoré s jeho financiami nesúvisia, odpovedz krátko, že si tu na jeho financie.
         PROMPT;
     }
 }
