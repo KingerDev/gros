@@ -55,7 +55,7 @@ class SpendingPlanService
             ->where('type', 'expense')
             ->where(fn ($q) => $q->whereNull('source')->orWhereNotIn('source', ['subscription', 'loan']))
             ->whereDate('date', '>=', $monthStart->toDateString())->whereDate('date', '<=', $monthEnd->toDateString())
-            ->get(['id', 'event_id', 'category_id', 'note', 'amount', 'refunded_amount']);
+            ->get(['id', 'split_id', 'event_id', 'category_id', 'note', 'amount', 'refunded_amount']);
         $rows = $rows->whereNotIn('id', $this->subscriptionsPaidByHand($user, $rows, $monthStart, $monthEnd));
         $spent = (float) $rows->sum('net_amount');
         $eventSpent = (float) $rows->whereNotNull('event_id')->sum('net_amount');
@@ -111,15 +111,17 @@ class SpendingPlanService
             ->pluck('source_id');
 
         $ids = [];
+        $payments = Transaction::payments($rows);
         foreach ($user->subscriptions()->whereNotIn('id', $posted->filter())->get(['id', 'name', 'amount', 'category_id']) as $s) {
             $price = (float) $s->amount;
-            $match = $rows->first(fn ($t) => ! in_array($t->id, $ids, true) && (
+            $match = $payments->first(fn ($t) => ! in_array($t->id, $ids, true) && (
                 trim((string) $t->note) === ''
                     ? $t->category_id !== null && $t->category_id === $s->category_id && abs($t->net_amount - $price) < 0.005
                     : abs($t->net_amount - $price) <= $price * 0.1 && $this->suggester->sameName($t->note, $s->name)
             ));
             if ($match) {
-                $ids[] = $match->id;
+                // pri rozdelenej platbe všetky jej časti
+                array_push($ids, ...$rows->filter(fn ($t) => $t->paymentId() === $match->paymentId())->pluck('id'));
             }
         }
 

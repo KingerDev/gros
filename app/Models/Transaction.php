@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class Transaction extends Model
@@ -19,9 +20,16 @@ class Transaction extends Model
      */
     public const NET_AMOUNT = '(transactions.amount - transactions.refunded_amount)';
 
+    /**
+     * Platba v SQL: časti rozdelenej platby majú spoločné split_id, ostatné
+     * transakcie sú platbou samy. Patrí všade, kde sa počítajú alebo
+     * porovnávajú nákupy, nie sumy po kategóriách.
+     */
+    public const PAYMENT = 'COALESCE(transactions.split_id, transactions.id)';
+
     protected $fillable = [
         'user_id', 'account_id', 'to_account_id', 'category_id', 'event_id', 'type', 'amount', 'date', 'note',
-        'excluded_from_analytics', 'exclusion_reason', 'source', 'source_id', 'refund_for_id',
+        'excluded_from_analytics', 'exclusion_reason', 'source', 'source_id', 'refund_for_id', 'split_id', 'split_note',
     ];
 
     protected $casts = [
@@ -72,6 +80,12 @@ class Transaction extends Model
         return 'SUM'.self::NET_AMOUNT.' as '.$alias;
     }
 
+    /** SQL počet platieb — rozdelená platba je jeden nákup, nie toľko, koľko má častí. */
+    public static function paymentCount(string $alias = 'cnt'): string
+    {
+        return 'COUNT(DISTINCT '.self::PAYMENT.') as '.$alias;
+    }
+
     /** Čistá suma ako výraz — na orderBy/where. */
     public static function netExpression(): Expression
     {
@@ -93,6 +107,45 @@ class Transaction extends Model
     public function getNetAmountAttribute(): float
     {
         return round((float) $this->amount - (float) ($this->attributes['refunded_amount'] ?? 0), 2);
+    }
+
+    /** Id platby: spoločné pre všetky časti rozdelenej platby. */
+    public function paymentId(): int
+    {
+        return (int) ($this->split_id ?? $this->id);
+    }
+
+    /** Poznámka aj s tým, čo bolo v tejto časti platby: „Alza · slúchadlá“. */
+    public function label(): ?string
+    {
+        return implode(' · ', array_filter([trim((string) $this->note), trim((string) $this->split_note)], fn ($s) => $s !== '')) ?: null;
+    }
+
+    /**
+     * Časti rozdelených platieb spojené späť do jedného riadku so spoločnou
+     * sumou a kategóriou najväčšej časti. Pre otázky o celom nákupe: najväčší
+     * výdavok, pravidelná platba. Kolekcia musí mať načítané split_id.
+     *
+     * @param  Collection<int, Transaction>  $rows
+     * @return Collection<int, Transaction>
+     */
+    public static function payments(Collection $rows): Collection
+    {
+        return $rows->toBase()
+            ->groupBy(fn (Transaction $t) => $t->paymentId())
+            ->map(function (Collection $parts, int $id) {
+                if ($parts->count() === 1) {
+                    return $parts->first();
+                }
+
+                $row = clone $parts->sortByDesc('net_amount')->first();
+                $row->id = $id;
+                $row->amount = round((float) $parts->sum('amount'), 2);
+                $row->setAttribute('refunded_amount', round((float) $parts->sum('refunded_amount'), 2));
+
+                return $row;
+            })
+            ->values();
     }
 
     public function isRefund(): bool

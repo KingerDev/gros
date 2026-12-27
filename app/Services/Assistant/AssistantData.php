@@ -50,13 +50,15 @@ class AssistantData
                 'year' => 'rok',
                 'weekday' => 'deň v týždni po slovensky',
                 'type' => 'expense | income | transfer',
-                'amount' => 'suma v eurách; pri výdavku už znížená o vrátené peniaze',
+                'amount' => 'suma v eurách; pri výdavku už znížená o vrátené peniaze (0 = vrátilo sa všetko, koľko to bolo, je v refunded)',
                 'refunded' => 'koľko sa z výdavku vrátilo',
                 'category' => 'kategória (podkategória)',
                 'category_group' => 'skupina kategórií',
                 'account' => 'účet',
                 'to_account' => 'cieľový účet pri prevode',
                 'note' => 'poznámka — väčšinou obchod alebo čo to bolo',
+                'part_note' => 'pri časti rozdelenej platby čo v nej bolo (note je obchod); inak prázdne',
+                'payment' => 'číslo platby; časti jednej rozdelenej platby (objednávka s viacerými kategóriami) ho majú rovnaké. Počet nákupov je count_distinct nad ním, nie count',
                 'event' => 'udalosť (dovolenka, svadba…), ak do nejakej patrí',
                 'counted' => 'true = ráta sa do analýz; false pri vrátení peňazí a pri transakciách vylúčených z analýz',
                 'is_refund' => 'true = prijaté vrátenie peňazí za skorší nákup',
@@ -76,7 +78,7 @@ class AssistantData
                 'category' => 'kategória položky',
                 'category_group' => 'skupina kategórií položiek',
                 'merchant' => 'obchod',
-                'purchase_category' => 'do ktorej kategórie transakcií zaradil celý nákup, v ktorom položka bola',
+                'purchase_category' => 'do ktorej kategórie transakcií zaradil nákup (alebo jeho časť), v ktorom položka bola',
                 'kind' => 'item (tovar) | deposit (záloha za obal) | discount (zľava na celý nákup)',
                 'quantity' => 'množstvo po odrátaní vrátených kusov',
                 'unit' => 'jednotka (ks, kg, l)',
@@ -214,12 +216,14 @@ class AssistantData
         $locale = app()->getLocale();
         $name = fn (?string $n) => $n === null ? null : DefaultCategories::displayName($n, $locale);
 
+        // pri rozdelenej platbe drží doklad prvá časť
+        $receipts = $user->receipts()->whereNotNull('transaction_id')->pluck('id', 'transaction_id')->all();
+
         return $user->transactions()
             ->with(['account:id,name', 'toAccount:id,name', 'category:id,name,parent_id', 'category.parent:id,name', 'event:id,name'])
-            ->withExists('receipt')
             ->orderBy('date')->orderBy('id')
             ->get()
-            ->map(function (Transaction $t) use ($savings, $name) {
+            ->map(function (Transaction $t) use ($savings, $name, $receipts) {
                 $date = CarbonImmutable::parse($t->date);
                 $group = $t->category?->parent ?? $t->category;
 
@@ -236,11 +240,13 @@ class AssistantData
                     'account' => $t->account?->name,
                     'to_account' => $t->toAccount?->name,
                     'note' => $t->note,
+                    'part_note' => $t->split_note,
+                    'payment' => $t->paymentId(),
                     'event' => $t->event?->name,
                     'counted' => ! $t->excluded_from_analytics && $t->refund_for_id === null,
                     'is_refund' => $t->refund_for_id !== null,
                     'is_investment' => $t->category_id !== null && isset($savings[$t->category_id]),
-                    'has_receipt' => (bool) $t->receipt_exists,
+                    'has_receipt' => isset($receipts[$t->id]) || isset($receipts[$t->paymentId()]),
                     'automatic' => in_array($t->source, ['subscription', 'loan'], true),
                     'excluded_reason' => $t->excluded_from_analytics ? $t->exclusion_reason : null,
                 ];
@@ -259,7 +265,7 @@ class AssistantData
         }
 
         $locale = app()->getLocale();
-        $purchases = $user->transactions()->has('receipt')->with('category:id,name')->get(['id', 'category_id'])
+        $purchases = $user->transactions()->where(fn ($q) => $q->has('receipt')->orWhereNotNull('split_id'))->with('category:id,name')->get(['id', 'category_id'])
             ->mapWithKeys(fn (Transaction $t) => [$t->id => $t->category ? DefaultCategories::displayName($t->category->name, $locale) : null]);
 
         return $this->items->rows($user)->map(fn (array $r) => [
@@ -270,7 +276,7 @@ class AssistantData
             'category' => $labels[$r['category']] ?? $r['category'],
             'category_group' => $groups[$r['category']] ?? null,
             'merchant' => $r['merchant'],
-            'purchase_category' => $purchases[$r['transaction_id']] ?? null,
+            'purchase_category' => $purchases[$r['part_id'] ?? $r['transaction_id']] ?? null,
             'kind' => $r['kind'],
             'quantity' => round($r['kept_quantity'], 3),
             'unit' => $r['unit'],
@@ -375,14 +381,14 @@ class AssistantData
         $locale = app()->getLocale();
         $all = $user->categories()->orderBy('position')->get(['id', 'parent_id', 'name', 'type']);
         $moves = array_flip($this->classifier->savingsCategoryIds($user));
-        $notes = $user->transactions()->whereNotNull('category_id')->orderByDesc('date')->get(['category_id', 'note'])->groupBy('category_id');
+        $notes = $user->transactions()->whereNotNull('category_id')->orderByDesc('date')->get(['category_id', 'note', 'split_note'])->groupBy('category_id');
 
         // príklady sú jeho vlastné zvyky — asistent podľa nich radí, kam čo patrí
         $habits = function (Category $c) use ($moves, $notes) {
             $rows = $notes->get($c->id, collect());
 
             return ['used' => $rows->count()] + array_filter([
-                'usual_notes' => $rows->pluck('note')->filter()->countBy()->sortDesc()->keys()->take(4)
+                'usual_notes' => $rows->map(fn (Transaction $t) => $t->label())->filter()->countBy()->sortDesc()->keys()->take(4)
                     ->map(fn ($n) => Str::limit((string) $n, 40))->all(),
                 'only_moves_money' => isset($moves[$c->id]),
             ]);

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
+import { partsLabel } from '@/lib/split';
 import { router } from '@inertiajs/vue3';
 import { computed, onMounted, ref } from 'vue';
 
@@ -11,6 +12,8 @@ interface Candidate {
     category_id: number | null;
     account: string | null;
     amount: number;
+    /** Počet častí rozdelenej platby, inak 0. */
+    parts: number;
     excluded: boolean;
     event_id: number | null;
     /** Iná udalosť, v ktorej transakcia práve je. */
@@ -239,7 +242,8 @@ function save() {
                         {{ t.note || catName(t.category_id) }}
                     </span>
                     <span style="display: block; font-size: 11px; color: var(--g-ink-3); font-weight: 500">
-                        {{ formatDate(t.date) }} · {{ catName(t.category_id) }}<template v-if="!t.in_range"> · mimo dní udalosti</template>
+                        {{ formatDate(t.date) }} · {{ t.parts ? partsLabel(t.parts) : catName(t.category_id)
+                        }}<template v-if="!t.in_range"> · mimo dní udalosti</template>
                     </span>
                     <span
                         v-if="t.event"

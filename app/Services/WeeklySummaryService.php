@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Transaction;
 use App\Models\User;
 use App\Support\DefaultCategories;
 use App\Support\Period;
@@ -41,12 +40,9 @@ class WeeklySummaryService
         $week = new Period('custom', $monday, $today, 'Tento týždeň');
         $prev = new Period('custom', $monday->subWeek(), $monday->subDay(), 'Minulý týždeň');
 
-        $top = $week->apply($this->classifier->excludeSavings(
-            $user->transactions()->analyzed()->where('type', 'expense'), $user
-        ))
-            ->with('category:id,name')
-            ->orderByDesc(Transaction::netExpression())
-            ->first();
+        $top = $this->analytics->biggestPayment($week->apply($this->classifier->excludeSavings(
+            $user->transactions()->analyzed()->where('type', 'expense')->with('category:id,name'), $user
+        )));
 
         return [
             'expense' => $this->analytics->summary($user, $week)['expense'],

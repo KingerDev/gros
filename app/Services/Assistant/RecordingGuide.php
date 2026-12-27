@@ -24,9 +24,19 @@ class RecordingGuide
     public const TOPICS = [
         'kategoria' => <<<'TEXT'
             Rozhoduje, na čo peniaze boli, nie kde zaplatil. Keď podobnú vec už niekam dával, patrí tam znova, inak sa rozbije porovnanie medzi mesiacmi.
-            Jedna transakcia má jednu kategóriu. Zmiešaný nákup ide celý tam, kam patrí jeho väčšina. Ak je druhá časť veľká a chce ju sledovať, zapíše dve transakcie s rozdelenou sumou. Čo presne bolo v nákupe, ukáže stránka Položky, keď k výdavku priloží bloček.
+            Nákup, v ktorom sú veci z viacerých kategórií (objednávka z Alzy, veľký nákup v drogérii), rieši téma zmiesany_nakup.
             Výdavok z dovolenky má bežnú kategóriu (reštaurácia, doprava…) a navyše Udalosť.
             Ak nesedí žiadna kategória a vec sa bude opakovať, novú pridá v Nastavenia → Kategórie. Kvôli jednej platbe sa nová neoplatí.
+            TEXT,
+        'zmiesany_nakup' => <<<'TEXT'
+            Jedna platba za veci z viacerých kategórií, napr. objednávka z e-shopu s elektronikou, drogériou a darčekom. Zapíše sa raz, celou sumou, a rozdelí sa na časti. Rozpisovať to do poznámky netreba, z poznámky sa nič nespočíta.
+            Nový výdavok: v okne transakcie pri kategórii „Rozdeliť na viac kategórií". Zapísaný výdavok: v Transakciách ikona „Rozdeliť na kategórie" (na mobile pod troma bodkami).
+            - S dokladom („Nahrať bloček alebo faktúru"): položky sa vypíšu a každá dostane navrhnutú kategóriu. Opraví len to, čo nesedí. Že je niečo darček, z faktúry nevidno, tú položku prepne na kategóriu darčekov ručne. Doprava, zľavy a zálohy sa pripočítajú k najväčšej časti.
+            - Bez dokladu: zadá sumy častí, prvá si sama berie zvyšok.
+            Každá časť sa ráta vo svojej kategórii aj rozpočte, v zozname ostáva jeden riadok a zostatok účtu sa nemení. Do poznámky patrí len obchod.
+            Kvôli pár eurám sa deliť neoplatí: drobnosť nechá v kategórii, kam patrí väčšina.
+            Keď sa niečo z objednávky vráti, vo „Vrátenie peňazí" vyberie časť, z ktorej to bolo.
+            Rozdeliť sa dá len výdavok, nie príjem, prevod ani platba, ktorú zapísala aplikácia sama. „Nerozdeľovať" z častí spraví znova jeden výdavok.
             TEXT,
         'preplatene_niekym' => <<<'TEXT'
             Platí, keď mu niekto prispel na konkrétny výdavok alebo ho preplatil: rodič, kamarát za spoločnú večeru, firma, poisťovňa.
@@ -96,6 +106,7 @@ class RecordingGuide
     /** Téma → ako ju pomenovať používateľovi. */
     public const LABELS = [
         'kategoria' => 'výber kategórie',
+        'zmiesany_nakup' => 'nákup z viacerých kategórií',
         'preplatene_niekym' => 'preplatený výdavok',
         'vrateny_tovar' => 'vrátený tovar',
         'vyplata' => 'výplata',

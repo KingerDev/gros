@@ -193,6 +193,7 @@ class ReceiptItemAnalytics
                 'receipt_items.quantity', 'receipt_items.returned_quantity', 'receipt_items.unit',
                 'receipt_items.unit_price', 'receipt_items.discount', 'receipt_items.total',
                 'receipts.merchant', 'receipts.transaction_id', 'receipts.file_path', 'transactions.date',
+                'receipt_items.transaction_id as part_id',
             ])
             ->map(function (object $r) {
                 $quantity = (float) $r->quantity;
@@ -203,6 +204,8 @@ class ReceiptItemAnalytics
                 return [
                     'receipt_id' => (int) $r->receipt_id,
                     'transaction_id' => (int) $r->transaction_id,
+                    // časť rozdelenej platby, do ktorej položka patrí
+                    'part_id' => $r->part_id === null ? null : (int) $r->part_id,
                     // fotky sa ukladajú ako JPEG, všetko ostatné je PDF (Receipt::isImage)
                     'is_image' => str_ends_with((string) $r->file_path, '.jpg'),
                     'name' => $r->name,
@@ -317,6 +320,9 @@ class ReceiptItemAnalytics
     protected function coverage(User $user, Period $period): array
     {
         $withReceipt = fn ($q) => $q->where('status', '<>', 'failed');
+        // doklad drží prvá časť rozdelenej platby, platí pre všetky
+        $hasReceipt = fn ($q) => $q->whereHas('receipt', $withReceipt)
+            ->orWhereIn('transactions.split_id', $user->receipts()->where('status', '<>', 'failed')->whereNotNull('transaction_id')->select('transaction_id'));
         $receiptless = $this->classifier->receiptlessCategoryIds($user);
         // výdavky, pri ktorých sa doklad čaká; lízing či vklad do portfólia sa
         // ráta, len keď k nemu doklad výnimočne je
@@ -324,14 +330,15 @@ class ReceiptItemAnalytics
             $user->transactions()->analyzed()->where('type', 'expense')->where(fn ($q) => $q
                 ->whereNull('category_id')
                 ->orWhereNotIn('category_id', $receiptless)
-                ->orWhereHas('receipt', $withReceipt)),
+                ->orWhere($hasReceipt)),
             'transactions.date',
         );
-        $covered = fn () => $expenses()->whereHas('receipt', $withReceipt);
+        $covered = fn () => $expenses()->where($hasReceipt);
+        $payments = fn ($query) => (int) $query->selectRaw(Transaction::paymentCount())->value('cnt');
 
         return [
-            'transactions' => $expenses()->count(),
-            'withReceipt' => $covered()->count(),
+            'transactions' => $payments($expenses()),
+            'withReceipt' => $payments($covered()),
             'amount' => round((float) $expenses()->sum(Transaction::netExpression()), 2),
             'amountWithReceipt' => round((float) $covered()->sum(Transaction::netExpression()), 2),
         ];

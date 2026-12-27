@@ -57,6 +57,7 @@ Route::post('receipts', [ReceiptController::class, 'draft'])->middleware('thrott
 Route::delete('receipts/{receipt}/draft', [ReceiptController::class, 'discardDraft'])->name('receipts.draft.discard');
 Route::post('transactions/{transaction}/receipt', [ReceiptController::class, 'store'])->middleware('throttle:20,1')->name('receipts.store');
 Route::get('receipts/{receipt}/file', [ReceiptController::class, 'file'])->name('receipts.file');
+Route::get('receipts/{receipt}/split', [ReceiptController::class, 'split'])->name('receipts.split');
 Route::post('receipts/{receipt}/reprocess', [ReceiptController::class, 'reprocess'])->middleware('throttle:20,1')->name('receipts.reprocess');
 Route::patch('receipts/{receipt}/returned', [ReceiptController::class, 'returnItems'])->name('receipts.returned');
 Route::delete('receipts/{receipt}', [ReceiptController::class, 'destroy'])->name('receipts.destroy');

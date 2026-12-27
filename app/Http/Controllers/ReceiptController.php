@@ -12,6 +12,8 @@ use App\Services\Receipts\ReceiptExtractionException;
 use App\Services\Receipts\ReceiptImage;
 use App\Services\Receipts\ReceiptItemAnalytics;
 use App\Services\Receipts\ReceiptProcessor;
+use App\Services\Receipts\SplitSuggester;
+use App\Services\SplitService;
 use App\Support\Period;
 use Aws\Exception\AwsException;
 use Illuminate\Http\JsonResponse;
@@ -136,9 +138,12 @@ class ReceiptController extends Controller
     }
 
     /** Nahrá doklad (PDF alebo fotku) k výdavku a hneď z neho vyčíta položky. Existujúci nahradí. */
-    public function store(Request $request, Transaction $transaction, ReceiptProcessor $processor, ReceiptImage $images): RedirectResponse
+    public function store(Request $request, Transaction $transaction, ReceiptProcessor $processor, ReceiptImage $images, SplitService $splits): RedirectResponse
     {
         abort_unless($transaction->user_id === $request->user()->id, 403);
+
+        // doklad je pri rozdelenej platbe jeden, drží ho prvá časť
+        $transaction = $splits->head($transaction);
 
         if ($transaction->isRefund()) {
             return $this->attachCreditNote($request, $transaction, $images);
@@ -245,6 +250,14 @@ class ReceiptController extends Controller
         }
 
         return back()->with(...$this->flash($receipt));
+    }
+
+    /** Položky dokladu s navrhnutou kategóriou výdavku — podklad pre rozdelenie platby (JSON). */
+    public function split(Request $request, Receipt $receipt, SplitSuggester $suggester): JsonResponse
+    {
+        abort_unless($receipt->user_id === $request->user()->id, 403);
+
+        return response()->json(['items' => $suggester->items($receipt)]);
     }
 
     /** Nahratý doklad (PDF alebo fotka) — len vlastníkovi. */

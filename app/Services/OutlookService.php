@@ -141,7 +141,7 @@ class OutlookService
             $this->classifier->excludeSavings($user->transactions()->analyzed(), $user), $user
         ))
             ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'subscription'))
-            ->get(['id', 'event_id', 'category_id', 'date', 'note', 'amount', 'refunded_amount']);
+            ->get(['id', 'split_id', 'event_id', 'category_id', 'date', 'note', 'split_note', 'amount', 'refunded_amount']);
 
         // predplatné zapísané rukou je vo výhľade už podľa dátumu
         $byHand = $rows->groupBy(fn ($t) => $t->date->format('Y-m'))
@@ -181,7 +181,7 @@ class OutlookService
                 'id' => $t->id,
                 'date' => $t->date->toDateString(),
                 'category_id' => $t->category_id,
-                'note' => $t->note,
+                'note' => $t->label(),
                 'amount' => round((float) $t->net_amount, 2),
                 'recurring' => in_array($t->id, $recurring, true),
             ])->values()->all(),

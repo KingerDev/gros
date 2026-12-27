@@ -27,7 +27,7 @@ class ReceiptItem extends Model
     public const KEPT_QUANTITY = '(receipt_items.quantity - receipt_items.returned_quantity)';
 
     protected $fillable = [
-        'receipt_id', 'position', 'raw_name', 'name', 'category', 'kind', 'edited',
+        'receipt_id', 'transaction_id', 'position', 'raw_name', 'name', 'category', 'kind', 'edited',
         'quantity', 'returned_quantity', 'unit', 'unit_price', 'discount', 'total',
     ];
 
@@ -43,5 +43,11 @@ class ReceiptItem extends Model
     public function receipt(): BelongsTo
     {
         return $this->belongsTo(Receipt::class);
+    }
+
+    /** Časť rozdelenej platby, do ktorej položka patrí. */
+    public function transaction(): BelongsTo
+    {
+        return $this->belongsTo(Transaction::class);
     }
 }

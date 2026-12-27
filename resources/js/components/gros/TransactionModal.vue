@@ -2,8 +2,10 @@
 import CategorySelect from '@/components/gros/CategorySelect.vue';
 import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
+import SplitEditor from '@/components/gros/SplitEditor.vue';
 import { useGros } from '@/composables/useGros';
 import { isoDate } from '@/lib/quickEntry';
+import type { SplitPayload, TxnPart } from '@/lib/split';
 import { useForm } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
@@ -24,12 +26,18 @@ interface TxnEdit {
     excluded_from_analytics?: boolean;
     exclusion_reason?: string | null;
     refund_for_id?: number | null;
+    source?: string | null;
+    /** Rozdelená platba: jej časti. */
+    parts?: TxnPart[];
+    receipt?: { id: number; status: string } | null;
 }
 
 const props = defineProps<{
     accounts: AccountOption[];
     transaction?: TxnEdit | null;
     presetAccountId?: number | null;
+    /** Otvoriť rovno s rozdelením na kategórie. */
+    split?: boolean;
     /** Predvyplnenie z príkazového poľa. */
     preset?: { type?: 'income' | 'expense'; amount?: number; note?: string; date?: string; category_id?: number | null } | null;
 }>();
@@ -56,6 +64,7 @@ const form = useForm<{
     excluded_from_analytics: boolean;
     exclusion_reason: string;
     receipt_id: number | null;
+    parts: SplitPayload[] | null;
 }>({
     type: (props.transaction?.type as 'income' | 'expense' | 'transfer') ?? props.preset?.type ?? 'expense',
     category_id: props.transaction?.category_id ?? props.preset?.category_id ?? null,
@@ -68,6 +77,7 @@ const form = useForm<{
     excluded_from_analytics: props.transaction?.excluded_from_analytics ?? false,
     exclusion_reason: props.transaction?.exclusion_reason ?? '',
     receipt_id: null,
+    parts: null,
 });
 
 // ── Doklad (bloček / faktúra) nahratý ešte pred uložením transakcie ─────
@@ -216,6 +226,25 @@ function toggleExcluded() {
 
 const isTransfer = computed(() => form.type === 'transfer');
 
+// ── Rozdelenie na viac kategórií (objednávka s rôznymi vecami) ──────────
+// Platbu, ktorú zapísala appka sama (predplatné, splátka), rozdeliť nejde.
+const canSplit = computed(() => form.type === 'expense' && !isRefund.value && !props.transaction?.source);
+const splitting = ref(canSplit.value && (!!props.split || !!props.transaction?.parts?.length));
+/** Doklad s položkami: nahratý v tomto okne alebo už priložený k transakcii. */
+const itemsReceiptId = computed(() => {
+    const own = props.transaction?.receipt;
+    return receipt.value?.id ?? (own && own.status !== 'failed' ? own.id : null);
+});
+const splitError = computed(() => {
+    const errors = form.errors as Record<string, string | undefined>;
+    const key = Object.keys(errors).find((k) => k === 'parts' || k.startsWith('parts.'));
+    return key ? errors[key] : errors.category_id ? 'Každá časť potrebuje kategóriu.' : null;
+});
+function toggleSplit() {
+    splitting.value = !splitting.value;
+    form.clearErrors();
+}
+
 // ── Udalosť (dovolenka…) ────────────────────────────────────────────────
 // Len pri výdavku — príjmy, prevody ani vrátenia do udalosti nepatria.
 const canHaveEvent = computed(() => form.type === 'expense' && !isRefund.value);
@@ -235,6 +264,7 @@ watch(
     () => form.type,
     (t) => {
         if (t !== 'expense') form.event_id = null;
+        if (t !== 'expense') splitting.value = false;
         // doklad patrí len k výdavku
         if (t !== 'expense') discardReceipt();
         if (t === 'transfer') {
@@ -290,28 +320,35 @@ const title = computed(() => {
 const submitLabel = computed(() => (editing.value ? 'Uložiť zmeny' : isTransfer.value ? 'Pridať prevod' : 'Pridať transakciu'));
 
 function submit(andAnother = false) {
-    form.transform((data) => ({ ...data, amount: parseFloat(String(data.amount).replace(/\s/g, '').replace(',', '.')) || 0 })).submit(
-        editing.value ? 'put' : 'post',
-        editing.value ? `/transactions/${props.transaction!.id}` : '/transactions',
-        {
-            preserveScroll: true,
-            preserveState: andAnother ? true : undefined,
-            onSuccess: () => {
-                // doklad je už pripojený k uloženej transakcii — nezahadzovať
-                receipt.value = null;
-                form.receipt_id = null;
-                if (andAnother && !editing.value) {
-                    // ponechá typ, kategóriu, účet, dátum aj udalosť — vyčistí len sumu, poznámku a vylúčenie
-                    form.amount = '';
-                    form.note = '';
-                    form.excluded_from_analytics = false;
-                    form.exclusion_reason = '';
-                } else {
-                    emit('close');
-                }
-            },
+    form.transform((data) => {
+        const parts = splitting.value ? (data.parts ?? []) : [];
+        return {
+            ...data,
+            amount: parseFloat(String(data.amount).replace(/\s/g, '').replace(',', '.')) || 0,
+            // jediná časť = nerozdelená platba v tej kategórii
+            category_id: parts.length ? parts[0].category_id : data.category_id,
+            parts: parts.length > 1 ? parts : [],
+        };
+    }).submit(editing.value ? 'put' : 'post', editing.value ? `/transactions/${props.transaction!.id}` : '/transactions', {
+        preserveScroll: true,
+        // pri chybe musí okno ostať otvorené aj s tým, čo je v ňom napísané
+        preserveState: andAnother ? true : 'errors',
+        onSuccess: () => {
+            // doklad je už pripojený k uloženej transakcii — nezahadzovať
+            receipt.value = null;
+            form.receipt_id = null;
+            if (andAnother && !editing.value) {
+                // ponechá typ, kategóriu, účet, dátum aj udalosť — vyčistí len sumu, poznámku a vylúčenie
+                form.amount = '';
+                form.note = '';
+                splitting.value = false;
+                form.excluded_from_analytics = false;
+                form.exclusion_reason = '';
+            } else {
+                emit('close');
+            }
         },
-    );
+    });
 }
 
 function destroy() {
@@ -505,8 +542,22 @@ function destroy() {
 
         <!-- Kategória (len príjem/výdavok) -->
         <template v-else-if="!isTransfer">
-            <label class="gros-label">Kategória</label>
-            <div style="margin-bottom: 18px">
+            <div class="cat-head">
+                <label class="gros-label">{{ splitting ? 'Kategórie' : 'Kategória' }}</label>
+                <button v-if="canSplit" type="button" class="g-textlink" @click="toggleSplit">
+                    {{ splitting ? 'Nerozdeľovať' : 'Rozdeliť na viac kategórií' }}
+                </button>
+            </div>
+            <SplitEditor
+                v-if="splitting"
+                v-model="form.parts"
+                :total="form.amount"
+                :existing="transaction?.parts ?? []"
+                :receipt-id="itemsReceiptId"
+                :category-id="form.category_id"
+                :error="splitError"
+            />
+            <div v-else style="margin-bottom: 18px">
                 <CategorySelect v-model="form.category_id" :type="categoryType" />
                 <div v-if="form.errors.category_id" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin-top: 6px">
                     Vyber kategóriu.
@@ -589,7 +640,7 @@ function destroy() {
             <input v-model="form.note" type="text" :placeholder="isTransfer ? 'napr. Presun do sporenia' : 'napr. Kaufland'" class="gros-input" />
             <!-- Návrh kategórie podľa toho, kam si rovnakú poznámku zaraďoval doteraz -->
             <button
-                v-if="suggestedCat"
+                v-if="suggestedCat && !splitting"
                 type="button"
                 style="
                     display: flex;
@@ -726,3 +777,17 @@ function destroy() {
         </div>
     </Modal>
 </template>
+
+<style scoped>
+.cat-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+.cat-head .g-textlink {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--g-ink-2);
+}
+</style>

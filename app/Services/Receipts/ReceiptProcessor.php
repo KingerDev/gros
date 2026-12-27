@@ -66,7 +66,7 @@ class ReceiptProcessor
         $items = $this->normalize($receipt->user_id, $data['items']);
         $items = $this->applyRemembered($receipt, $items, $reread);
         if ($reread) {
-            $items = $this->keepReturned($receipt, $items);
+            $items = $this->keepMarks($receipt, $items);
         }
 
         $total = round((float) $data['total'], 2);
@@ -214,22 +214,23 @@ class ReceiptProcessor
 
     /**
      * Opätovné čítanie toho istého súboru položky zmaže a založí nanovo —
-     * ručne označené vrátenia sa prenesú na položky s rovnakým textom
-     * (pri viacerých rovnakých riadkoch v poradí, ako idú za sebou).
+     * ručne označené vrátenia a zaradenie do časti rozdelenej platby sa prenesú
+     * na položky s rovnakým textom (pri viacerých rovnakých riadkoch v poradí,
+     * ako idú za sebou).
      *
      * @param  list<array<string, mixed>>  $items
      * @return list<array<string, mixed>>
      */
-    protected function keepReturned(Receipt $receipt, array $items): array
+    protected function keepMarks(Receipt $receipt, array $items): array
     {
-        $marked = $receipt->items()->get(['raw_name', 'returned_quantity'])
-            ->groupBy('raw_name')
-            ->map(fn ($rows) => $rows->pluck('returned_quantity')->map(fn ($v) => (float) $v)->all())
-            ->all();
+        $marked = $receipt->items()->get(['raw_name', 'returned_quantity', 'transaction_id'])->groupBy('raw_name');
 
         foreach ($items as &$item) {
-            $returned = isset($marked[$item['raw_name']]) ? (float) array_shift($marked[$item['raw_name']]) : 0.0;
-            $item['returned_quantity'] = $item['kind'] === ReceiptItem::KIND_ITEM ? min($returned, max(0.0, (float) $item['quantity'])) : 0.0;
+            $old = $marked->get($item['raw_name'])?->shift();
+            $item['returned_quantity'] = $item['kind'] === ReceiptItem::KIND_ITEM
+                ? min((float) ($old->returned_quantity ?? 0), max(0.0, (float) $item['quantity']))
+                : 0.0;
+            $item['transaction_id'] = $old?->transaction_id;
         }
 
         return $items;

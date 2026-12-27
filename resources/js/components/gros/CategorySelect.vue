@@ -15,7 +15,7 @@ const drill = ref<CategoryNode | null>(null); // rozkliknutá skupina
 const trigger = ref<HTMLElement | null>(null);
 const dropdown = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
-const rect = ref({ top: 0, left: 0, width: 0 });
+const rect = ref({ top: 'auto', bottom: 'auto', left: '0', width: '0' });
 
 const selected = computed(() => categoryById(model.value));
 
@@ -49,7 +49,15 @@ function updateRect() {
     const el = trigger.value;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    rect.value = { top: r.bottom + 6, left: r.left, width: r.width };
+    // v úzkom poli (časť rozdelenej platby) je zoznam širší než pole, dole v okne sa otvorí nahor
+    const width = Math.min(Math.max(r.width, 300), window.innerWidth - 16);
+    const up = window.innerHeight - r.bottom < 350 && r.top > window.innerHeight - r.bottom;
+    rect.value = {
+        top: up ? 'auto' : `${r.bottom + 6}px`,
+        bottom: up ? `${window.innerHeight - r.top + 6}px` : 'auto',
+        left: `${Math.max(8, Math.min(r.left, window.innerWidth - width - 8))}px`,
+        width: `${width}px`,
+    };
 }
 
 async function toggle() {
@@ -171,7 +179,7 @@ function glyph(c: Category) {
                     flex-direction: column;
                     max-height: 340px;
                 "
-                :style="{ top: rect.top + 'px', left: rect.left + 'px', width: rect.width + 'px' }"
+                :style="rect"
             >
                 <!-- Vyhľadávanie -->
                 <div style="padding: 10px; border-bottom: 1px solid var(--g-line)">

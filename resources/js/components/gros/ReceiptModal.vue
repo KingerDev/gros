@@ -3,6 +3,7 @@ import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { suggestReturn } from '@/lib/returnSuggestion';
+import { partsLabel, type TxnPart } from '@/lib/split';
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -39,6 +40,7 @@ interface Txn {
     date: string;
     note: string | null;
     refunded_amount?: number | string;
+    parts?: TxnPart[];
     receipt?: Receipt | null;
 }
 
@@ -48,8 +50,10 @@ const props = defineProps<{
     itemCategories: Record<string, string>;
     /** Kategórie na výber, zoskupené; prvá skupina sú vlastné (navrhnuté AI), ak nejaké sú. */
     itemCategoryGroups: { label: string; options: { key: string; label: string }[] }[];
+    /** Platba sa dá rozdeliť na viac kategórií. */
+    splittable?: boolean;
 }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; split: [] }>();
 
 const { eur, eurS, num, catName, formatDate } = useGros();
 
@@ -154,7 +158,10 @@ const working = computed(() => form.processing || busy.value);
         <div class="g-tile txn">
             <span>
                 <b>{{ transaction.note || catName(transaction.category_id) }}</b>
-                <small>{{ catName(transaction.category_id) }}, {{ formatDate(transaction.date) }}</small>
+                <small
+                    >{{ transaction.parts ? partsLabel(transaction.parts.length) : catName(transaction.category_id) }},
+                    {{ formatDate(transaction.date) }}</small
+                >
             </span>
             <b>{{ eur(Number(transaction.amount)) }}</b>
         </div>
@@ -278,6 +285,9 @@ const working = computed(() => form.processing || busy.value);
             </p>
 
             <div class="tools">
+                <button v-if="splittable && items.length > 1" type="button" class="g-btn primary" @click="emit('split')">
+                    {{ transaction.parts ? 'Upraviť rozdelenie' : 'Rozdeliť na kategórie' }}
+                </button>
                 <a :href="`/receipts/${receipt.id}/file`" target="_blank" rel="noopener" class="g-btn">
                     {{ receipt.is_image ? 'Otvoriť fotku' : 'Otvoriť PDF' }}
                 </a>

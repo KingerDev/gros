@@ -183,12 +183,12 @@ class FinanceService
             ->where('date', '>=', $from->toDateString())
             ->orderByDesc('date')
             ->orderByDesc('id')
-            ->get(['id', 'category_id', 'date', 'note', 'amount', 'refunded_amount'])
+            ->get(['id', 'category_id', 'date', 'note', 'split_note', 'amount', 'refunded_amount'])
             ->map(fn (Transaction $t) => [
                 'id' => $t->id,
                 'category_id' => $t->category_id,
                 'date' => $t->date->toDateString(),
-                'note' => $t->note,
+                'note' => $t->label(),
                 'amount' => $t->net_amount,
                 'refunded' => (float) ($t->refunded_amount ?? 0),
             ])

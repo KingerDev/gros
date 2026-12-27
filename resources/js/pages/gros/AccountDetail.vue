@@ -2,14 +2,16 @@
 import AccountModal from '@/components/gros/AccountModal.vue';
 import AddButton from '@/components/gros/AddButton.vue';
 import LedgerDays from '@/components/gros/LedgerDays.vue';
+import SplitParts from '@/components/gros/SplitParts.vue';
 import TimeChart from '@/components/gros/TimeChart.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import TxnTags from '@/components/gros/TxnTags.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import { addDays, dayName, daysBetween, today } from '@/lib/days';
+import type { TxnPart } from '@/lib/split';
 import { Head, Link } from '@inertiajs/vue3';
-import { ArrowLeftRight, ChevronLeft, Pencil } from 'lucide-vue-next';
+import { ArrowLeftRight, ChevronLeft, Pencil, Split } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
 interface AccountRef {
@@ -32,7 +34,17 @@ interface Txn {
     source: string | null;
     refund_for_id: number | null;
     /** Nákup, ku ktorému toto vrátenie patrí (len pri vráteniach). */
-    refund_for?: { id: number; note: string | null; category_id: number | null; date: string; amount: number | string } | null;
+    refund_for?: {
+        id: number;
+        note: string | null;
+        split_note: string | null;
+        category_id: number | null;
+        date: string;
+        amount: number | string;
+    } | null;
+    /** Rozdelená platba: riadok je celá objednávka, tu sú jej časti. */
+    parts?: TxnPart[];
+    receipt?: { id: number; status: string } | null;
     refunded_amount: number | string;
     account: AccountRef | null;
     to_account: AccountRef | null;
@@ -65,7 +77,9 @@ function iconCategory(t: Txn): number | null {
 }
 /** Názov nákupu, ku ktorému vrátenie patrí. */
 function purchaseName(t: Txn): string {
-    return t.refund_for ? t.refund_for.note || catName(t.refund_for.category_id) : 'nákup';
+    if (!t.refund_for) return 'nákup';
+    const { note, split_note, category_id } = t.refund_for;
+    return [note, split_note].filter(Boolean).join(' · ') || catName(category_id);
 }
 function rowTitle(t: Txn): string {
     if (t.type === 'transfer') return t.note || 'Prevod';
@@ -76,7 +90,7 @@ function rowSub(t: Txn): string {
     if (t.type === 'transfer') return t.account_id === props.account.id ? `Na účet ${t.to_account?.name ?? '—'}` : `Z účtu ${t.account?.name ?? '—'}`;
     if (t.refund_for_id)
         return `Vrátenie k nákupu ${purchaseName(t)}${t.refund_for ? ` (${eur(Number(t.refund_for.amount))}, ${formatDate(t.refund_for.date)})` : ''}`;
-    return t.note ? catName(t.category_id) : '';
+    return t.note && !t.parts ? catName(t.category_id) : '';
 }
 
 /** O koľko transakcia zmenila zostatok tohto účtu. */
@@ -219,7 +233,10 @@ function editRow(t: Txn) {
 
             <LedgerDays v-slot="{ item: t }" :items="transactions" :total="daySum">
                 <button type="button" class="g-row" @click="editRow(t)">
-                    <span v-if="t.type === 'transfer'" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
+                    <span v-if="t.parts" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
+                        <Split :size="18" :stroke-width="2.1" />
+                    </span>
+                    <span v-else-if="t.type === 'transfer'" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
                         <ArrowLeftRight :size="18" :stroke-width="2.1" />
                     </span>
                     <span
@@ -243,6 +260,7 @@ function editRow(t: Txn) {
                             />
                         </span>
                         <span v-if="rowSub(t)" class="sub">{{ rowSub(t) }}</span>
+                        <SplitParts v-if="t.parts" :parts="t.parts" />
                     </span>
                     <span class="sum" :class="{ 'g-good': effect(t) > 0 }">{{ signed(effect(t)) }}</span>
                 </button>

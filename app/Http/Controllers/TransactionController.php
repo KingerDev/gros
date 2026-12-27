@@ -10,10 +10,12 @@ use App\Services\CategorySuggester;
 use App\Services\ExpenseClassifier;
 use App\Services\Receipts\ItemCategories;
 use App\Services\RefundService;
+use App\Services\SplitService;
 use App\Support\Period;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -22,6 +24,8 @@ use Inertia\Response;
 
 class TransactionController extends Controller
 {
+    public function __construct(protected SplitService $splits) {}
+
     public function index(Request $request, AnalyticsService $analytics, ExpenseClassifier $classifier, ItemCategories $itemCategories): Response
     {
         $user = $request->user();
@@ -35,7 +39,7 @@ class TransactionController extends Controller
                     // dobropis priložený k vráteniu
                     'refunds.receipt',
                     // pri vrátení: ku ktorému nákupu patrí (môže byť mimo zobrazeného obdobia)
-                    'refundFor:id,note,category_id,date,amount',
+                    'refundFor:id,note,split_note,category_id,date,amount',
                 ])
         )
             ->orderByDesc('date')
@@ -45,7 +49,8 @@ class TransactionController extends Controller
         return Inertia::render('gros/Transactions', [
             'period' => $period->toArray(),
             'dataRange' => $analytics->dataRange($user),
-            'transactions' => $transactions,
+            // rozdelená platba je v zozname jeden riadok s časťami
+            'transactions' => $this->splits->collapse($transactions),
             'accounts' => $user->accounts()->orderBy('name')->get(['id', 'name']),
             // presuny do portfólia sa v súčte výdavkov ukazujú zvlášť — nie sú minuté
             'savingsCategoryIds' => $classifier->savingsCategoryIds($user),
@@ -71,15 +76,20 @@ class TransactionController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $parts = $this->validatedParts($request);
         $data = $this->validated($request);
         $receipt = $this->draftReceipt($request, $data['type']);
 
-        DB::transaction(function () use ($request, $data, $receipt) {
+        DB::transaction(function () use ($request, $data, $parts, $receipt) {
             $txn = $request->user()->transactions()->create($data);
             $this->applyBalance($txn);
 
             // doklad nahratý v okne novej transakcie čakal na jej uloženie
             $receipt?->update(['transaction_id' => $txn->id]);
+
+            if ($parts) {
+                $this->splits->save($txn, $this->shared($data), $parts);
+            }
         });
 
         return back()->with('success', $data['type'] === 'transfer' ? 'Prevod pridaný.' : 'Transakcia pridaná.');
@@ -89,9 +99,31 @@ class TransactionController extends Controller
     {
         abort_unless($transaction->user_id === $request->user()->id, 403);
 
+        $transaction = $this->splits->head($transaction);
+        $parts = $this->validatedParts($request, $transaction);
         $data = $this->validated($request, $transaction);
 
+        if ($parts) {
+            DB::transaction(function () use ($transaction, $data, $parts) {
+                // z príjmu či prevodu najprv obyčajný výdavok — rozdelenie ráta zostatok už len z výdavku
+                if ($transaction->type !== 'expense') {
+                    $this->revertBalance($transaction);
+                    $transaction->update($data);
+                    $this->applyBalance($transaction);
+                }
+
+                $this->splits->save($transaction, $this->shared($data), $parts);
+            });
+
+            return back()->with('success', 'Transakcia upravená.');
+        }
+
         DB::transaction(function () use ($transaction, $data, $refunds) {
+            // časti sa zrušili — najprv z nich bude znova jedna transakcia
+            if ($transaction->split_id !== null) {
+                $transaction = $this->splits->merge($transaction);
+            }
+
             $this->revertBalance($transaction);   // vráť späť starý efekt
             $transaction->update($data);
             $this->applyBalance($transaction);     // aplikuj nový efekt
@@ -117,7 +149,7 @@ class TransactionController extends Controller
 
         $excluded = (bool) $data['excluded_from_analytics'];
 
-        $transaction->update([
+        $this->splits->parts($transaction)->each->update([
             'excluded_from_analytics' => $excluded,
             'exclusion_reason' => $excluded ? $data['exclusion_reason'] : null,
         ]);
@@ -140,11 +172,12 @@ class TransactionController extends Controller
             'event_id' => ['nullable', Rule::exists('events', 'id')->where('user_id', $user->id)],
         ]);
 
-        $count = $user->transactions()
-            ->whereIn('id', $data['ids'])
+        $rows = $user->transactions()
+            ->whereIn('id', $this->splits->whole($user, $data['ids']))
             ->where('type', 'expense')
-            ->whereNull('refund_for_id')
-            ->update(['event_id' => $data['event_id'] ?? null]);
+            ->whereNull('refund_for_id');
+        $count = $rows->clone()->get(['id', 'split_id'])->unique(fn (Transaction $t) => $t->paymentId())->count();
+        $rows->update(['event_id' => $data['event_id'] ?? null]);
 
         if (empty($data['event_id'])) {
             return back()->with('success', "Z udalosti vybraté: $count.");
@@ -205,8 +238,10 @@ class TransactionController extends Controller
         DB::transaction(function () use ($transaction, $refunds) {
             $original = $transaction->refundFor;
 
-            $this->revertBalance($transaction);
-            $transaction->delete();
+            foreach ($this->splits->parts($transaction) as $part) {
+                $this->revertBalance($part);
+                $part->delete();
+            }
 
             if ($original) {
                 $refunds->sync($original);
@@ -268,6 +303,81 @@ class TransactionController extends Controller
         }
     }
 
+    /**
+     * Časti rozdelenej platby, alebo null, keď platba rozdelená nie je.
+     *
+     * Bez poľa `parts` sa rozdelenie nemení: staršia mobilná appka o ňom nevie
+     * a posiela len celú sumu s jednou kategóriou.
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    protected function validatedParts(Request $request, ?Transaction $existing = null): ?array
+    {
+        if ($request->input('type') !== 'expense' || $existing?->isRefund()) {
+            return null;
+        }
+
+        if (! $request->has('parts')) {
+            return $existing?->split_id === null ? null : $this->unchangedParts($request, $existing);
+        }
+
+        if (count((array) $request->input('parts')) < 2) {
+            return null;
+        }
+
+        if ($existing?->source !== null) {
+            throw ValidationException::withMessages(['parts' => 'Platbu, ktorú zapísala appka sama, sa rozdeliť nedá.']);
+        }
+
+        $category = Rule::exists('categories', 'id')->where('user_id', $request->user()->id)->where('type', 'expense');
+        $data = $request->validate([
+            'parts' => ['array', 'max:20'],
+            'parts.*.id' => ['nullable', 'integer'],
+            'parts.*.category_id' => ['required', $category],
+            'parts.*.amount' => ['required', 'numeric', 'min:0.01'],
+            'parts.*.split_note' => ['nullable', 'string', 'max:191'],
+            'parts.*.item_ids' => ['nullable', 'array'],
+            'parts.*.item_ids.*' => ['integer'],
+        ], [
+            'parts.*.category_id.required' => 'Každá časť potrebuje kategóriu.',
+            'parts.*.amount.*' => 'Každá časť potrebuje sumu väčšiu než nula.',
+        ]);
+
+        $parts = array_values($data['parts']);
+        $sum = array_sum(array_map(fn (array $p) => round((float) $p['amount'], 2), $parts));
+        if (abs($sum - round((float) $request->input('amount'), 2)) > 0.004) {
+            throw ValidationException::withMessages(['parts' => 'Súčet častí je '.number_format($sum, 2, ',', ' ').' €, musí sedieť s celou sumou.']);
+        }
+
+        $request->merge(['category_id' => $parts[0]['category_id']]);
+
+        return $parts;
+    }
+
+    /** @return list<array<string, mixed>> */
+    protected function unchangedParts(Request $request, Transaction $existing): array
+    {
+        $parts = $this->splits->parts($existing);
+        $main = $parts->sortByDesc('net_amount')->first();
+
+        if (abs((float) $request->input('amount') - (float) $parts->sum('amount')) > 0.004 || (int) $request->input('category_id') !== $main->category_id) {
+            throw ValidationException::withMessages(['amount' => 'Platba je rozdelená na časti, sumu a kategórie zmeň v ich rozpise na webe.']);
+        }
+
+        return $parts->map(fn (Transaction $t) => $t->only(['id', 'category_id', 'amount', 'split_note']))->values()->all();
+    }
+
+    /**
+     * Polia, ktoré majú všetky časti rozdelenej platby rovnaké.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function shared(array $data): array
+    {
+        return Arr::only($data, ['account_id', 'date', 'note', 'event_id', 'excluded_from_analytics', 'exclusion_reason']);
+    }
+
     /** @return array<string, mixed> */
     protected function validated(Request $request, ?Transaction $existing = null): array
     {
@@ -326,7 +436,7 @@ class TransactionController extends Controller
         }
 
         // Výdavok, z ktorého sa už niečo vrátilo, sa nesmie zmenšiť pod vrátenú sumu
-        $refunded = (float) ($existing?->refunded_amount ?? 0);
+        $refunded = $existing ? (float) $this->splits->parts($existing)->sum('refunded_amount') : 0.0;
         if ($refunded > 0 && (round((float) $data['amount'], 2) < $refunded || $type !== 'expense')) {
             throw ValidationException::withMessages([
                 'amount' => 'Z tohto výdavku je vrátených '.number_format($refunded, 2, ',', ' ').' € — najprv rozpáruj vrátenia.',

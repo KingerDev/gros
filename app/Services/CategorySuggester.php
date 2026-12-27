@@ -57,7 +57,9 @@ class CategorySuggester
         $query = $user->transactions()
             ->where('type', $type)
             ->whereNotNull('category_id')
-            ->whereNotNull('note');
+            ->whereNotNull('note')
+            // rozdelený nákup z e-shopu nehovorí nič o tom, kam patrí ďalší
+            ->whereNull('split_id');
 
         if ($filter) {
             $filter($query);

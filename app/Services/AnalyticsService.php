@@ -9,6 +9,7 @@ use App\Support\DefaultCategories;
 use App\Support\Period;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class AnalyticsService
 {
@@ -20,7 +21,7 @@ class AnalyticsService
         // presuny do portfólia nie sú spotreba — do výdavkov ani do miery úspor nepatria
         $rows = $period->apply($this->classifier->excludeSavings(
             $user->transactions()->analyzed()->where('type', '!=', 'transfer'), $user
-        ))->get(['type', 'amount', 'refunded_amount', 'event_id']);
+        ))->get(['id', 'split_id', 'type', 'amount', 'refunded_amount', 'event_id']);
         $income = (float) $rows->where('type', 'income')->sum('amount');
         $expense = (float) $rows->where('type', 'expense')->sum('net_amount');
 
@@ -31,7 +32,7 @@ class AnalyticsService
             'events' => (float) $rows->where('type', 'expense')->whereNotNull('event_id')->sum('net_amount'),
             'net' => $income - $expense,
             'savingsRate' => $income > 0 ? round(($income - $expense) / $income * 100) : 0,
-            'count' => $rows->count(),
+            'count' => $rows->unique(fn (Transaction $t) => $t->paymentId())->count(),
         ];
     }
 
@@ -205,13 +206,13 @@ class AnalyticsService
         }
 
         $all = $period->apply($user->transactions()->analyzed()->whereIn('category_id', $catIds))
-            ->get(['id', 'category_id', 'amount', 'refunded_amount', 'note', 'date', 'type']);
+            ->get(['id', 'category_id', 'amount', 'refunded_amount', 'note', 'split_note', 'date', 'type']);
 
         $top = $all->sortByDesc('net_amount')->values()->take(50)->map(fn ($t) => [
             'id' => $t->id,
             'category_id' => $t->category_id,
             'amount' => $t->net_amount,
-            'note' => $t->note,
+            'note' => $t->label(),
             'date' => $t->date->toDateString(),
         ])->values();
 
@@ -231,7 +232,7 @@ class AnalyticsService
     public function topMerchants(User $user, Period $period, int $limit = 12): Collection
     {
         return $period->apply($this->spending($user)->whereNotNull('note')->where('note', '!=', ''))
-            ->selectRaw('TRIM(note) as merchant, '.Transaction::netSum('amount').', count(*) as cnt')
+            ->selectRaw('TRIM(note) as merchant, '.Transaction::netSum('amount').', '.Transaction::paymentCount())
             ->groupBy('merchant')
             ->orderByDesc('amount')
             ->limit($limit)
@@ -257,8 +258,7 @@ class AnalyticsService
             ->selectRaw('category_id, '.Transaction::netSum('amount'))
             ->groupBy('category_id')->orderByDesc('amount')->first();
 
-        $big = $target->apply($this->spending($user))
-            ->orderByDesc(Transaction::netExpression())->first();
+        $big = $this->biggestPayment($target->apply($this->spending($user)));
 
         $pct = fn (float $now, ?float $base) => $base !== null && $base > 0 ? round(($now - $base) / $base * 100, 1) : null;
 
@@ -309,6 +309,22 @@ class AnalyticsService
         return new Period('month', $m, $m->endOfMonth(), Period::monthLabel($m), $m->format('Y-m'));
     }
 
+    /**
+     * Najväčšia platba spomedzi vybraných výdavkov. Rozdelená platba sa berie
+     * celá, inak by veľký nákup prehral s menším len preto, že má viac častí.
+     */
+    public function biggestPayment($query): ?Transaction
+    {
+        $top = $query->clone()
+            ->selectRaw(Transaction::PAYMENT.' as payment, '.Transaction::netSum('total'))
+            ->groupBy('payment')
+            ->orderByDesc('total')
+            ->toBase()
+            ->first();
+
+        return $top ? Transaction::payments($query->where(DB::raw(Transaction::PAYMENT), $top->payment)->get())->first() : null;
+    }
+
     /** Výdavky bez vkladov do portfólia — tá istá definícia, akú má summary(). */
     protected function spending(User $user)
     {
@@ -323,7 +339,7 @@ class AnalyticsService
             $query->routine();
         }
 
-        $rows = $period->apply($query)->get(['type', 'amount', 'refunded_amount']);
+        $rows = $period->apply($query)->get(['id', 'split_id', 'type', 'amount', 'refunded_amount']);
 
         $income = (float) $rows->where('type', 'income')->sum('amount');
         $expense = (float) $rows->where('type', 'expense')->sum('net_amount');
@@ -333,7 +349,7 @@ class AnalyticsService
             'expense' => $expense,
             'net' => $income - $expense,
             'rate' => $income > 0 ? (int) round(($income - $expense) / $income * 100) : 0,
-            'count' => $rows->count(),
+            'count' => $rows->unique(fn (Transaction $t) => $t->paymentId())->count(),
         ];
     }
 
@@ -357,7 +373,11 @@ class AnalyticsService
             ->pluck('id')->flip();
         $rows = $this->spending($user)
             ->where('date', '>=', $start->toDateString())
-            ->get(['id', 'amount', 'refunded_amount', 'note', 'date', 'source'])
+            ->get(['id', 'split_id', 'amount', 'refunded_amount', 'note', 'date', 'source'])
+            // časti rozdelenej platby sú spolu jedna platba, len splátka úveru v nej ostáva zvlášť
+            ->groupBy(fn ($t) => $t->paymentId().($variable->has($t->id) ? '' : '-loan'))
+            ->map(fn ($parts) => Transaction::payments($parts)->first()->setAttribute('id', $parts->first()->id))
+            ->values()
             ->map(fn ($t) => [
                 'ym' => $t->date->format('Y-m'),
                 'key' => mb_strtolower(trim((string) $t->note)),
@@ -467,7 +487,7 @@ class AnalyticsService
         }
 
         // Najväčší jednotlivý výdavok obdobia
-        $big = $chosen()->orderByDesc(Transaction::netExpression())->first();
+        $big = $this->biggestPayment($chosen());
         if ($big) {
             $title = $big->note ?: ($big->category ? DefaultCategories::displayName($big->category->name, app()->getLocale()) : __('gros.insights.expense'));
             $out[] = ['tone' => 'info', 'text' => __('gros.insights.biggest', ['label' => $label, 'scope' => $scope, 'name' => $title, 'amount' => $this->eur($big->net_amount)])];

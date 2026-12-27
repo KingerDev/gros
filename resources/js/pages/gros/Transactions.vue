@@ -7,6 +7,7 @@ import MonthlyBars from '@/components/gros/MonthlyBars.vue';
 import PeriodSelector from '@/components/gros/PeriodSelector.vue';
 import ReceiptModal from '@/components/gros/ReceiptModal.vue';
 import RefundModal from '@/components/gros/RefundModal.vue';
+import SplitParts from '@/components/gros/SplitParts.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import TxnTags from '@/components/gros/TxnTags.vue';
 import { useGros } from '@/composables/useGros';
@@ -14,8 +15,9 @@ import GrosLayout from '@/layouts/GrosLayout.vue';
 import { dayName, daysBetween, parseDay, today as todayIso } from '@/lib/days';
 import { isoDate } from '@/lib/quickEntry';
 import type { ReturnableItem } from '@/lib/returnSuggestion';
+import type { TxnPart } from '@/lib/split';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { ArrowLeftRight, Check, Download, Ellipsis, Eye, EyeOff, ListChecks, ReceiptText, RotateCcw, Search, X } from 'lucide-vue-next';
+import { ArrowLeftRight, Check, Download, Ellipsis, Eye, EyeOff, ListChecks, ReceiptText, RotateCcw, Search, Split, X } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 
 interface AccountRef {
@@ -46,7 +48,16 @@ interface Txn {
     source: string | null;
     refund_for_id: number | null;
     /** Nákup, ku ktorému toto vrátenie patrí (len pri vráteniach). */
-    refund_for?: { id: number; note: string | null; category_id: number | null; date: string; amount: number | string } | null;
+    refund_for?: {
+        id: number;
+        note: string | null;
+        split_note: string | null;
+        category_id: number | null;
+        date: string;
+        amount: number | string;
+    } | null;
+    /** Rozdelená platba: riadok je celá objednávka, tu sú jej časti. */
+    parts?: TxnPart[];
     refunded_amount: number | string;
     net_amount: number;
     refunds?: RefundRow[];
@@ -102,17 +113,22 @@ function typeLabel(t: Txn): string {
     return t.type === 'income' ? 'príjem' : t.type === 'transfer' ? 'prevod' : 'výdavok';
 }
 
+/** Časti rozdelenej platby, inak transakcia sama — každá má svoju kategóriu a sumu. */
+const pieces = (t: Txn) => t.parts ?? [t];
+
 /** Všetko, v čom sa dá transakciu nájsť, zlepené do jedného reťazca. */
 function haystack(t: Txn): string {
-    const category = categoryById(t.category_id);
-    const group = category?.parent_id ? catName(category.parent_id) : '';
     const amount = Number(t.amount);
+    const categories = pieces(t).flatMap((p) => {
+        const category = categoryById(p.category_id);
+        return [category?.name ?? '', category?.parent_id ? catName(category.parent_id) : ''];
+    });
 
     return normalize(
         [
             t.note ?? '',
-            t.type === 'transfer' ? transferPath(t) : (category?.name ?? ''),
-            group,
+            t.type === 'transfer' ? transferPath(t) : categories.join(' '),
+            (t.parts ?? []).map((p) => `${p.split_note ?? ''} ${p.amount.toFixed(2).replace('.', ',')}`).join(' '),
             t.account?.name ?? '',
             t.to_account?.name ?? '',
             typeLabel(t),
@@ -243,8 +259,11 @@ const sumsOf = (list: Txn[]): Sums => {
         if (t.type === 'transfer') s.moved += Number(t.amount);
         if (t.type === 'transfer' || t.excluded_from_analytics || t.refund_for_id) continue;
         if (t.type === 'income') s.income += Number(t.amount);
-        else if (isSavings(t)) s.invested += net(t);
-        else s.spent += net(t);
+        else
+            for (const p of pieces(t)) {
+                if (isSavings(p)) s.invested += Number(p.net_amount);
+                else s.spent += Number(p.net_amount);
+            }
     }
     return s;
 };
@@ -306,7 +325,7 @@ const counted = computed(() => filtered.value.filter((t) => !t.excluded_from_ana
 
 /** Kategórie, ktoré sú v skutočnosti presun do portfólia (server ich berie z rovnakého miesta ako analýzy). */
 const savingsIds = computed(() => new Set(props.savingsCategoryIds));
-const isSavings = (t: Txn) => t.category_id !== null && savingsIds.value.has(t.category_id);
+const isSavings = (t: { category_id: number | null }) => t.category_id !== null && savingsIds.value.has(t.category_id);
 
 /** Doklad sa nečaká (investície, lízing…) — ikona bločku sa ukáže, len keď doklad naozaj je. */
 const receiptlessIds = computed(() => new Set(props.receiptlessCategoryIds));
@@ -369,7 +388,9 @@ function iconCategory(t: Txn): number | null {
 }
 /** Názov nákupu, ku ktorému vrátenie patrí. */
 function purchaseName(t: Txn): string {
-    return t.refund_for ? t.refund_for.note || catName(t.refund_for.category_id) : 'nákup';
+    if (!t.refund_for) return 'nákup';
+    const { note, split_note, category_id } = t.refund_for;
+    return [note, split_note].filter(Boolean).join(' · ') || catName(category_id);
 }
 function rowTitle(t: Txn): string {
     if (t.refund_for_id) return t.note || `Vrátenie: ${purchaseName(t)}`;
@@ -383,8 +404,9 @@ function rowTitle(t: Txn): string {
 function showPurchase(t: Txn) {
     const purchase = t.refund_for;
     if (!purchase) return;
-    if (props.transactions.some((x) => x.id === purchase.id)) {
-        refundTxnId.value = purchase.id;
+    const row = props.transactions.find((x) => pieces(x).some((p) => p.id === purchase.id));
+    if (row) {
+        openRefund(row, row.parts ? purchase.id : null);
     } else {
         router.get('/transactions', { period: 'month', ref: purchase.date.slice(0, 7) }, { preserveScroll: true });
     }
@@ -397,6 +419,12 @@ function onRowClick(t: Txn) {
 
 // Držíme id, nie objekt — po rozpárovaní vrátenia sa modal prekreslí z čerstvých props
 const refundTxnId = ref<number | null>(null);
+/** Pri rozdelenej platbe: ktorej časti sa vrátenie týka. */
+const refundPartId = ref<number | null>(null);
+function openRefund(t: Txn, partId: number | null = null) {
+    refundTxnId.value = t.id;
+    refundPartId.value = partId;
+}
 // cez id, nie objekt — po nahratí bločku sa modal prekreslí s čerstvými dátami
 const receiptTxnId = ref<number | null>(null);
 const receiptTxn = computed(() => props.transactions.find((t) => t.id === receiptTxnId.value) ?? null);
@@ -424,13 +452,22 @@ const FILTERS = [
     { key: 'transfer', label: 'Prevody' },
 ] as const;
 const plural = (n: number) => (n === 1 ? 'transakcia' : n > 1 && n < 5 ? 'transakcie' : 'transakcií');
+const splitOnOpen = ref(false);
 function openNew() {
     editTxn.value = null;
+    splitOnOpen.value = false;
     showModal.value = true;
 }
-function editRow(t: Txn) {
+function editRow(t: Txn, split = false) {
     editTxn.value = t;
+    splitOnOpen.value = split;
     showModal.value = true;
+}
+/** Rozdeliť na kategórie sa dá len výdavok, ktorý nezapísala appka sama. */
+const splittable = (t: Txn) => t.type === 'expense' && !t.refund_for_id && !t.source;
+function splitFromReceipt(t: Txn) {
+    receiptTxnId.value = null;
+    editRow(t, true);
 }
 function del(t: Txn) {
     router.delete(`/transactions/${t.id}`, { preserveScroll: true });
@@ -444,22 +481,26 @@ function exportCsv() {
     const head = ['Dátum', 'Typ', 'Kategória', 'Poznámka', 'Účet', 'Suma (EUR)', 'Vrátené (EUR)', 'Čistá suma (EUR)'];
     const lines = [head.join(';')];
     filtered.value.forEach((t) => {
-        lines.push(
-            [
-                formatDate(t.date),
-                t.refund_for_id ? 'Vrátenie' : t.type === 'income' ? 'Príjem' : t.type === 'transfer' ? 'Prevod' : 'Výdavok',
-                t.type === 'transfer' ? '' : catName(t.category_id),
-                t.note ?? '',
-                t.type === 'transfer' ? transferPath(t) : (t.account?.name ?? ''),
-                (t.type === 'expense' ? '-' : '') + Number(t.amount).toFixed(2).replace('.', ','),
-                Number(t.refunded_amount ?? 0)
-                    .toFixed(2)
-                    .replace('.', ','),
-                (t.type === 'expense' ? '-' : '') + net(t).toFixed(2).replace('.', ','),
-            ]
-                .map(csvEsc)
-                .join(';'),
-        );
+        // rozdelená platba má v tabuľke riadok za každú časť, aby sedeli súčty po kategóriách
+        for (const p of pieces(t)) {
+            const part = t.parts ? (p as TxnPart) : null;
+            lines.push(
+                [
+                    formatDate(t.date),
+                    t.refund_for_id ? 'Vrátenie' : t.type === 'income' ? 'Príjem' : t.type === 'transfer' ? 'Prevod' : 'Výdavok',
+                    t.type === 'transfer' ? '' : catName(p.category_id),
+                    [t.note, part?.split_note].filter(Boolean).join(' · '),
+                    t.type === 'transfer' ? transferPath(t) : (t.account?.name ?? ''),
+                    (t.type === 'expense' ? '-' : '') + Number(p.amount).toFixed(2).replace('.', ','),
+                    Number(p.refunded_amount ?? 0)
+                        .toFixed(2)
+                        .replace('.', ','),
+                    (t.type === 'expense' ? '-' : '') + (part ? part.net_amount : net(t)).toFixed(2).replace('.', ','),
+                ]
+                    .map(csvEsc)
+                    .join(';'),
+            );
+        }
     });
     const csv = '﻿' + lines.join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -619,7 +660,10 @@ function exportCsv() {
                         <Check v-if="selected.has(t.id)" :size="14" :stroke-width="3.2" />
                     </span>
 
-                    <span v-if="t.type === 'transfer'" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
+                    <span v-if="t.parts" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
+                        <Split :size="18" :stroke-width="2.1" />
+                    </span>
+                    <span v-else-if="t.type === 'transfer'" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
                         <ArrowLeftRight :size="18" :stroke-width="2.1" />
                     </span>
                     <span
@@ -660,10 +704,11 @@ function exportCsv() {
                                 </template>
                             </template>
                             <template v-else>
-                                {{ t.note ? catName(t.category_id) : ''
-                                }}<template v-if="accounts.length > 1">{{ t.note ? ' · ' : '' }}{{ t.account?.name ?? '—' }}</template>
+                                {{ t.note && !t.parts ? catName(t.category_id) : ''
+                                }}<template v-if="accounts.length > 1">{{ t.note && !t.parts ? ' · ' : '' }}{{ t.account?.name ?? '—' }}</template>
                             </template>
                         </div>
+                        <SplitParts v-if="t.parts" :parts="t.parts" />
                         <div v-if="Number(t.refunded_amount ?? 0) > 0" class="sub g-good">
                             Vrátené {{ eur(Number(t.refunded_amount)) }}, reálne stálo {{ eur(net(t)) }}
                         </div>
@@ -694,7 +739,17 @@ function exportCsv() {
                             >
                                 <ReceiptText :size="16" :stroke-width="2.1" />
                             </button>
-                            <button type="button" class="g-icon-btn" title="Vrátenie peňazí" aria-label="Vrátenie peňazí" @click="refundTxnId = t.id">
+                            <button
+                                v-if="splittable(t)"
+                                type="button"
+                                class="g-icon-btn"
+                                :title="t.parts ? 'Upraviť rozdelenie' : 'Rozdeliť na kategórie'"
+                                :aria-label="t.parts ? 'Upraviť rozdelenie' : 'Rozdeliť na kategórie'"
+                                @click="editRow(t, true)"
+                            >
+                                <Split :size="16" :stroke-width="2.1" />
+                            </button>
+                            <button type="button" class="g-icon-btn" title="Vrátenie peňazí" aria-label="Vrátenie peňazí" @click="openRefund(t)">
                                 <RotateCcw :size="16" :stroke-width="2.1" />
                             </button>
                         </template>
@@ -742,18 +797,21 @@ function exportCsv() {
             </div>
         </div>
 
-        <TransactionModal v-if="showModal" :accounts="accounts" :transaction="editTxn" @close="showModal = false" />
+        <TransactionModal v-if="showModal" :accounts="accounts" :transaction="editTxn" :split="splitOnOpen" @close="showModal = false" />
         <ExclusionModal v-if="excludeTxn" :transaction-id="excludeTxn.id" :reason="excludeTxn.exclusion_reason" @close="excludeTxn = null" />
         <ReceiptModal
             v-if="receiptTxn"
             :transaction="receiptTxn"
             :item-categories="itemCategories"
             :item-category-groups="itemCategoryGroups"
+            :splittable="splittable(receiptTxn)"
             @close="receiptTxnId = null"
+            @split="splitFromReceipt(receiptTxn)"
         />
         <RefundModal
             v-if="refundTxn"
             :transaction="refundTxn"
+            :part-id="refundPartId"
             :accounts="accounts"
             :candidates="transactions"
             @close="refundTxnId = null"

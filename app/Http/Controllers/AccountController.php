@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Account;
 use App\Models\Receipt;
 use App\Services\AccountHistoryService;
+use App\Services\SplitService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -25,14 +26,14 @@ class AccountController extends Controller
         ]);
     }
 
-    public function show(Request $request, Account $account): Response
+    public function show(Request $request, Account $account, SplitService $splits): Response
     {
         abort_unless($account->user_id === $request->user()->id, 403);
 
         // Transakcie účtu + prevody, ktoré na účet prichádzajú (to_account_id)
         $txns = $request->user()->transactions()
             ->where(fn ($q) => $q->where('account_id', $account->id)->orWhere('to_account_id', $account->id))
-            ->with(['account:id,name,color', 'toAccount:id,name,color', 'refundFor:id,note,category_id,date,amount'])
+            ->with(['account:id,name,color', 'toAccount:id,name,color', 'refundFor:id,note,split_note,category_id,date,amount', 'receipt:id,transaction_id,file_path,status'])
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->get();
@@ -46,7 +47,7 @@ class AccountController extends Controller
 
         return Inertia::render('gros/AccountDetail', [
             'account' => $account->withTypeLabel(),
-            'transactions' => $txns,
+            'transactions' => $splits->collapse($txns),
             'accounts' => $request->user()->accounts()->orderBy('name')->get(['id', 'name']),
             'income' => $income,
             'expense' => $expense,

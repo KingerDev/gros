@@ -86,7 +86,7 @@ class AttentionService
             ->with('category:id,name')
             ->orderBy('date')
             ->orderBy('id')
-            ->get(['id', 'category_id', 'account_id', 'date', 'note', 'amount', 'refunded_amount'])
+            ->get(['id', 'split_id', 'category_id', 'account_id', 'date', 'note', 'amount', 'refunded_amount'])
             ->filter(fn (Transaction $t) => $t->net_amount > 0)
             ->values();
     }
@@ -211,7 +211,8 @@ class AttentionService
      */
     protected function monthlyRuns(Collection $rows, CarbonImmutable $today): Collection
     {
-        return $rows->groupBy(fn (Transaction $t) => $this->identity($t))
+        // rozdelená platba prišla raz, nie toľkokrát, koľko má častí
+        return Transaction::payments($rows)->groupBy(fn (Transaction $t) => $this->identity($t))
             ->forget('')
             ->map(function (Collection $group) {
                 $run = [$group->last()];

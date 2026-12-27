@@ -271,7 +271,7 @@ class WrappedService
     {
         return $period->apply($this->classifier->excludeSavings(
             $user->transactions()->analyzed()->where('type', '!=', 'transfer'), $user
-        ))->get(['id', 'type', 'amount', 'refunded_amount', 'date', 'note', 'category_id', 'event_id']);
+        ))->get(['id', 'split_id', 'type', 'amount', 'refunded_amount', 'date', 'note', 'category_id', 'event_id']);
     }
 
     /** @return array<string, mixed> */
@@ -402,7 +402,7 @@ class WrappedService
     protected function biggestExpense(User $user, Collection $expenses): ?array
     {
         /** @var Transaction|null $t */
-        $t = $expenses->sortByDesc('net_amount')->first();
+        $t = Transaction::payments($expenses)->sortByDesc('net_amount')->first();
         if (! $t) {
             return null;
         }

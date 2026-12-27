@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Event;
+use App\Models\Transaction;
 use App\Services\EventService;
+use App\Services\SplitService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -74,7 +76,7 @@ class EventController extends Controller
     }
 
     /** Pridá a odoberie transakcie udalosti naraz (okno „Pridať transakcie"). */
-    public function sync(Request $request, Event $event): RedirectResponse
+    public function sync(Request $request, Event $event, SplitService $splits): RedirectResponse
     {
         abort_unless($event->user_id === $request->user()->id, 403);
 
@@ -88,16 +90,20 @@ class EventController extends Controller
         $user = $request->user();
 
         // priradiť sa dá len výdavok; vrátenie ide so svojím nákupom
-        $added = $user->transactions()
-            ->whereIn('id', $data['add'] ?? [])
+        $add = $user->transactions()
+            ->whereIn('id', $splits->whole($user, $data['add'] ?? []))
             ->where('type', 'expense')
-            ->whereNull('refund_for_id')
-            ->update(['event_id' => $event->id]);
+            ->whereNull('refund_for_id');
+        $remove = $user->transactions()
+            ->whereIn('id', $splits->whole($user, $data['remove'] ?? []))
+            ->where('event_id', $event->id);
 
-        $removed = $user->transactions()
-            ->whereIn('id', $data['remove'] ?? [])
-            ->where('event_id', $event->id)
-            ->update(['event_id' => null]);
+        // rozdelená platba je pre používateľa jedna transakcia
+        $payments = fn ($rows) => $rows->clone()->get(['id', 'split_id'])->unique(fn (Transaction $t) => $t->paymentId())->count();
+        [$added, $removed] = [$payments($add), $payments($remove)];
+
+        $add->update(['event_id' => $event->id]);
+        $remove->update(['event_id' => null]);
 
         return back()->with('success', $this->syncMessage($added, $removed));
     }

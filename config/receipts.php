@@ -258,4 +258,78 @@ return [
         'elektronika' => 'Elektronika',
     ],
 
+    /*
+    | Rozdelenie platby podľa dokladu (SplitSuggester): do ktorej kategórie
+    | výdavkov položka patrí, kým si ju používateľ nezaradil sám. Kľúč je
+    | kategória položky alebo názov skupiny, hodnota kategórie z config/gros.php
+    | od najvhodnejšej — platí prvá, ktorú používateľ má.
+    */
+    'transaction_categories' => [
+        'Potraviny' => ['Potraviny', 'Jedlo a pitie'],
+        'Sladké a slané' => ['Potraviny', 'Jedlo a pitie'],
+        'Nápoje' => ['Potraviny', 'Jedlo a pitie'],
+        'Jedlo vonku' => ['Reštaurácia, fast-food', 'Jedlo a pitie'],
+        'kaviaren' => ['Bar, kaviareň', 'Jedlo a pitie'],
+        'bar' => ['Bar, kaviareň', 'Jedlo a pitie'],
+        'pivo' => ['Alkohol, tabak', 'Potraviny'],
+        'vino' => ['Alkohol, tabak', 'Potraviny'],
+        'liehoviny' => ['Alkohol, tabak', 'Potraviny'],
+        'miesane_napoje' => ['Alkohol, tabak', 'Potraviny'],
+        'alkohol' => ['Alkohol, tabak', 'Potraviny'],
+        'Tabak' => ['Alkohol, tabak'],
+        'Drogéria a hygiena' => ['Drogéria', 'Zdravie a krása', 'Nákupy'],
+        'drogeria' => ['Drogéria', 'Zdravie a krása', 'Nákupy'],
+        'kozmetika' => ['Drogéria', 'Zdravie a krása', 'Nákupy'],
+        'Zdravie' => ['Zdravotná starostlivosť, lekár', 'Zdravie a krása'],
+        'lieky' => ['Zdravotná starostlivosť, lekár', 'Zdravie a krása'],
+        'intimne' => ['Zdravie a krása', 'Drogéria'],
+        'sportova_vyziva' => ['Aktívny šport, fitness', 'Potraviny'],
+        'Deti' => ['Deti', 'Nákupy'],
+        'deti' => ['Deti', 'Nákupy'],
+        'Zvieratá' => ['Domáce zvieratá', 'Nákupy'],
+        'zvierata' => ['Domáce zvieratá', 'Nákupy'],
+        'Oblečenie a móda' => ['Oblečenie a obuv', 'Nákupy'],
+        'oblecenie' => ['Oblečenie a obuv', 'Nákupy'],
+        'doplnky' => ['Šperky, doplnky', 'Oblečenie a obuv'],
+        'sperky_hodinky' => ['Šperky, doplnky', 'Nákupy'],
+        'Domácnosť a bývanie' => ['Dom, záhrada', 'Nákupy'],
+        'domacnost' => ['Dom, záhrada', 'Nákupy'],
+        'Dielňa, dom a záhrada' => ['Dom, záhrada', 'Nákupy'],
+        'naradie' => ['Papiernictvo, náradie', 'Dom, záhrada'],
+        'Elektronika' => ['Elektronika, príslušenstvo', 'Nákupy'],
+        'elektronika' => ['Elektronika, príslušenstvo', 'Nákupy'],
+        'software' => ['Softvér, aplikácie, hry', 'Elektronika, príslušenstvo'],
+        'Auto a doprava' => ['Údržba vozidla', 'Vozidlo'],
+        'pohonne_hmoty' => ['Pohonné hmoty', 'Vozidlo'],
+        'parkovanie' => ['Parkovanie', 'Vozidlo'],
+        'mhd' => ['MHD', 'Doprava'],
+        'taxi' => ['Taxi', 'Doprava'],
+        'bicykel' => ['Aktívny šport, fitness', 'Voľný čas'],
+        'Voľný čas a hobby' => ['Voľný čas', 'Koníčky', 'Nákupy'],
+        'knihy' => ['Knihy, audio, predplatné', 'Voľný čas'],
+        'casopisy' => ['Knihy, audio, predplatné', 'Voľný čas'],
+        'predplatne_digital' => ['Knihy, audio, predplatné', 'Softvér, aplikácie, hry'],
+        'papiernictvo' => ['Papiernictvo, náradie', 'Nákupy'],
+        'sport_potreby' => ['Aktívny šport, fitness', 'Voľný čas'],
+        'fitness' => ['Aktívny šport, fitness', 'Voľný čas'],
+        'kino_kultura' => ['Kultúra, športové podujatia', 'Voľný čas'],
+        'vstupenky' => ['Kultúra, športové podujatia', 'Voľný čas'],
+        'lotto' => ['Lotéria, stávky'],
+        'Cestovanie' => ['Dovolenka, výlety, hotely'],
+        'darceky' => ['Darčeky, radosť', 'Nákupy'],
+        'darcekove_balenie' => ['Darčeky, radosť', 'Nákupy'],
+        'kadernik' => ['Wellness, krása', 'Zdravie a krása'],
+        'telekomunikacie' => ['Telefón, mobil', 'Komunikácia, PC'],
+        'energie' => ['Energie, inkaso', 'Bývanie'],
+        'poistenie' => ['Poistenia', 'Finančné výdavky'],
+        'poplatky' => ['Poplatky', 'Finančné výdavky'],
+        'charita' => ['Charita, dary'],
+    ],
+
+    // položky bez vlastnej kategórie výdavku — pripočítajú sa k najväčšej časti
+    'spread_items' => ['doprava', 'posta', 'obaly_tasky'],
+
+    // položky, ktoré sú darčekom už podľa dokladu
+    'gift_items' => ['darceky', 'darcekove_balenie'],
+
 ];

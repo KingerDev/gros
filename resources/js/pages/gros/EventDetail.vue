@@ -4,13 +4,15 @@ import EventAssignModal from '@/components/gros/EventAssignModal.vue';
 import EventModal from '@/components/gros/EventModal.vue';
 import LedgerDays from '@/components/gros/LedgerDays.vue';
 import MonthlyBars from '@/components/gros/MonthlyBars.vue';
+import SplitParts from '@/components/gros/SplitParts.vue';
 import TransactionModal from '@/components/gros/TransactionModal.vue';
 import TxnTags from '@/components/gros/TxnTags.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import { dayName } from '@/lib/days';
+import type { TxnPart } from '@/lib/split';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { ChevronDown, ChevronLeft, Pencil, X } from 'lucide-vue-next';
+import { ChevronDown, ChevronLeft, Pencil, Split, X } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 
 interface EventCard {
@@ -44,6 +46,9 @@ interface Txn {
     exclusion_reason: string | null;
     source: string | null;
     refund_for_id: number | null;
+    /** Rozdelená platba: riadok je celá objednávka, tu sú jej časti. */
+    parts?: TxnPart[];
+    receipt?: { id: number; status: string } | null;
     refunded_amount: number | string;
     net_amount: number;
     account: { id: number; name: string; color: string } | null;
@@ -231,9 +236,15 @@ function removeFromEvent(t: Txn) {
                         @click="editTxn = t"
                         @keydown.enter.self="editTxn = t"
                     >
-                        <span class="g-avatar" :style="{ background: tintOf(catColor(t.category_id)), color: inkOf(catColor(t.category_id)) }">{{
-                            catGlyph(t.category_id)
-                        }}</span>
+                        <span v-if="t.parts" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
+                            <Split :size="18" :stroke-width="2.1" />
+                        </span>
+                        <span
+                            v-else
+                            class="g-avatar"
+                            :style="{ background: tintOf(catColor(t.category_id)), color: inkOf(catColor(t.category_id)) }"
+                            >{{ catGlyph(t.category_id) }}</span
+                        >
                         <div class="grow">
                             <div class="title">
                                 <span class="name">{{ t.note || catName(t.category_id) }}</span>
@@ -245,7 +256,8 @@ function removeFromEvent(t: Txn) {
                                     :amount="Number(t.amount)"
                                 />
                             </div>
-                            <div class="sub">{{ t.note ? catName(t.category_id) + ' · ' : '' }}{{ t.account?.name ?? '—' }}</div>
+                            <div class="sub">{{ t.note && !t.parts ? catName(t.category_id) + ' · ' : '' }}{{ t.account?.name ?? '—' }}</div>
+                            <SplitParts v-if="t.parts" :parts="t.parts" />
                         </div>
                         <button
                             type="button"

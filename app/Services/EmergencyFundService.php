@@ -148,7 +148,7 @@ class EmergencyFundService
         // a rovno tým odpadá dvojité počítanie.
         $transactions = $this->classifier->excludeLoanPayments($user->transactions()->analyzed()->where('type', 'expense'), $user)
             ->whereDate('date', '>=', $from->toDateString())->whereDate('date', '<=', $to->toDateString())
-            ->get(['id', 'category_id', 'event_id', 'date', 'note', 'amount', 'refunded_amount']);
+            ->get(['id', 'category_id', 'event_id', 'date', 'note', 'split_note', 'amount', 'refunded_amount']);
 
         $months = max(1, $this->countedMonths($user, $from, $to));
 
@@ -194,7 +194,7 @@ class EmergencyFundService
                     'id' => $t->id,
                     'date' => $t->date->toDateString(),
                     'category_id' => $catId,
-                    'note' => $t->note,
+                    'note' => $t->label(),
                     'amount' => round($amount, 2),
                     'treat_as_recurring' => $keptAsRecurring,
                     'monthly_impact' => round($amount / $months, 2),

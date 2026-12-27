@@ -18,6 +18,8 @@ use Illuminate\Support\Collection;
  */
 class EventService
 {
+    public function __construct(protected SplitService $splits) {}
+
     /**
      * Všetky udalosti so súčtami — na zoznam.
      *
@@ -28,7 +30,7 @@ class EventService
         $totals = $user->transactions()->analyzed()
             ->where('type', 'expense')
             ->whereNotNull('event_id')
-            ->selectRaw('event_id, '.Transaction::netSum('amount').', count(*) as cnt')
+            ->selectRaw('event_id, '.Transaction::netSum('amount').', '.Transaction::paymentCount())
             ->groupBy('event_id')
             ->get()
             ->keyBy('event_id');
@@ -49,7 +51,7 @@ class EventService
     public function detail(Event $event): array
     {
         $all = $event->transactions()
-            ->with(['account:id,name,color', 'refunds:id,refund_for_id,amount,date,note,account_id'])
+            ->with(['account:id,name,color', 'refunds:id,refund_for_id,amount,date,note,account_id', 'receipt:id,transaction_id,file_path,status'])
             ->orderBy('date')
             ->orderBy('id')
             ->get();
@@ -57,15 +59,17 @@ class EventService
         // do súčtov len to, čo ide aj do analýz
         $counted = $all->filter(fn (Transaction $t) => $t->type === 'expense' && ! $t->excluded_from_analytics && ! $t->isRefund());
         $total = round((float) $counted->sum('net_amount'), 2);
+        // rozdelená platba je jeden nákup
+        $payments = fn (Collection $rows) => $rows->unique(fn (Transaction $t) => $t->paymentId())->count();
 
         return [
             'event' => $this->card($event),
             'total' => $total,
-            'count' => $counted->count(),
+            'count' => $payments($counted),
             'per_day' => round($total / $event->days(), 2),
             'refunded' => round((float) $counted->sum('refunded_amount'), 2),
             'excluded' => [
-                'count' => $all->where('excluded_from_analytics', true)->count(),
+                'count' => $payments($all->where('excluded_from_analytics', true)),
                 'amount' => round((float) $all->where('excluded_from_analytics', true)->sum('net_amount'), 2),
             ],
             'byCategory' => $this->byCategory($event->user, $counted),
@@ -76,11 +80,11 @@ class EventService
                     'name' => $rows->first()->account?->name ?? '—',
                     'color' => $rows->first()->account?->color ?? '#94a3b8',
                     'amount' => round((float) $rows->sum('net_amount'), 2),
-                    'count' => $rows->count(),
+                    'count' => $payments($rows),
                 ])
                 ->sortByDesc('amount')
                 ->values(),
-            'transactions' => $all->sortByDesc(fn ($t) => $t->date->format('Y-m-d').sprintf('%010d', $t->id))->values(),
+            'transactions' => $this->splits->collapse($all)->sortByDesc(fn ($t) => $t->date->format('Y-m-d').sprintf('%010d', $t->id))->values(),
         ];
     }
 
@@ -92,7 +96,7 @@ class EventService
      */
     public function candidates(Event $event, CarbonImmutable $from, CarbonImmutable $to): Collection
     {
-        return $event->user->transactions()
+        $rows = $event->user->transactions()
             ->with(['account:id,name', 'event:id,name,color,icon'])
             ->where('type', 'expense')
             ->whereNull('refund_for_id')
@@ -101,7 +105,9 @@ class EventService
             ->orderBy('date')
             ->orderBy('id')
             ->limit(500)
-            ->get()
+            ->get();
+
+        return $this->splits->collapse($rows)
             ->map(fn (Transaction $t) => [
                 'id' => $t->id,
                 'date' => $t->date->toDateString(),
@@ -109,6 +115,8 @@ class EventService
                 'category_id' => $t->category_id,
                 'account' => $t->account?->name,
                 'amount' => $t->net_amount,
+                // rozdelená platba: koľko má častí
+                'parts' => count($t->getAttribute('parts') ?? []),
                 'excluded' => $t->excluded_from_analytics,
                 'event_id' => $t->event_id,
                 'event' => $t->event && (int) $t->event_id !== $event->id
@@ -130,7 +138,7 @@ class EventService
         $rows = $period->apply(
             $user->transactions()->analyzed()->where('type', 'expense')->whereNotNull('event_id')
         )
-            ->selectRaw('event_id, '.Transaction::netSum('amount').', count(*) as cnt')
+            ->selectRaw('event_id, '.Transaction::netSum('amount').', '.Transaction::paymentCount())
             ->groupBy('event_id')
             ->get()
             ->keyBy('event_id');

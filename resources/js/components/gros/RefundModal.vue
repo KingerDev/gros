@@ -2,6 +2,7 @@
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { suggestReturn, type ReturnableItem } from '@/lib/returnSuggestion';
+import { partsLabel, type TxnPart } from '@/lib/split';
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, ref } from 'vue';
 
@@ -24,12 +25,16 @@ interface Txn {
     note: string | null;
     refund_for_id: number | null;
     refunds?: RefundRow[];
+    /** Rozdelená platba: vrátenie patrí ku konkrétnej časti. */
+    parts?: TxnPart[];
     /** Doklad nákupu — z jeho položiek sa navrhuje, čo sa vrátilo. */
     receipt?: { id: number; status: string; items: ReturnableItem[] } | null;
 }
 
 const props = defineProps<{
     transaction: Txn;
+    /** Časť rozdelenej platby, ktorá sa má predvybrať. */
+    partId?: number | null;
     accounts: { id: number; name: string }[];
     /** Všetky transakcie — z nich sa ponúkajú nespárované príjmy na spárovanie. */
     candidates: Txn[];
@@ -38,11 +43,20 @@ const emit = defineEmits<{ close: []; receipt: [] }>();
 
 const { eur, catName, formatDate } = useGros();
 
+// ── Časť rozdelenej platby ──────────────────────────────────────────────
+const chosenPart = ref<number | null>(props.partId ?? null);
+const part = computed(() => props.transaction.parts?.find((p) => p.id === chosenPart.value) ?? null);
+/** Pri rozdelenej platbe treba najprv povedať, z ktorej časti sa vracia. */
+const needsPart = computed(() => !!props.transaction.parts && !part.value);
+/** Výdavok, ku ktorému sa vrátenie zapíše. */
+const targetId = computed(() => part.value?.id ?? props.transaction.id);
+
 const tab = ref<'new' | 'pair'>('new');
 
 const refunds = computed(() => props.transaction.refunds ?? []);
 const refundedTotal = computed(() => refunds.value.reduce((s, r) => s + Number(r.amount), 0));
-const remaining = computed(() => Math.max(0, Number(props.transaction.amount) - refundedTotal.value));
+/** Čo sa ešte dá vrátiť — pri rozdelenej platbe z vybranej časti. */
+const remaining = computed(() => Math.max(0, part.value ? part.value.net_amount : Number(props.transaction.amount) - refundedTotal.value));
 
 /** Nespárované príjmy, ktoré sa do zvyšku nákupu zmestia — kandidáti na vrátenie. */
 const pairable = computed(() =>
@@ -126,7 +140,7 @@ function fillRemaining() {
 
 function submit() {
     form.transform((data) => ({ ...data, amount: parseFloat(String(data.amount).replace(/\s/g, '').replace(',', '.')) || 0 })).post(
-        `/transactions/${props.transaction.id}/refunds`,
+        `/transactions/${targetId.value}/refunds`,
         {
             preserveScroll: true,
             onSuccess: () => {
@@ -139,11 +153,7 @@ function submit() {
 }
 
 function pair(t: Txn) {
-    router.patch(
-        `/transactions/${t.id}/refund-link`,
-        { refund_for_id: props.transaction.id },
-        { preserveScroll: true, onSuccess: () => emit('close') },
-    );
+    router.patch(`/transactions/${t.id}/refund-link`, { refund_for_id: targetId.value }, { preserveScroll: true, onSuccess: () => emit('close') });
 }
 
 function unpair(r: RefundRow) {
@@ -171,7 +181,7 @@ function tabStyle(v: string) {
         <div style="padding: 14px; border-radius: 14px; background: var(--g-raise); border: 1.5px solid var(--g-line); margin-bottom: 18px">
             <div style="font-size: 14.5px; font-weight: 600; color: var(--g-ink)">{{ transaction.note || catName(transaction.category_id) }}</div>
             <div style="font-size: 12px; color: var(--g-ink-3); font-weight: 500; margin-top: 2px">
-                {{ catName(transaction.category_id) }} · {{ formatDate(transaction.date) }}
+                {{ transaction.parts ? partsLabel(transaction.parts.length) : catName(transaction.category_id) }} · {{ formatDate(transaction.date) }}
             </div>
             <div style="display: flex; gap: 18px; margin-top: 11px; flex-wrap: wrap">
                 <div>
@@ -341,7 +351,26 @@ function tabStyle(v: string) {
             </div>
         </div>
 
-        <template v-if="remaining > 0">
+        <!-- Z ktorej časti rozdelenej platby -->
+        <div v-if="transaction.parts" style="margin-bottom: 18px">
+            <label class="gros-label">Z ktorej časti sa vrátilo?</label>
+            <div class="g-chips">
+                <button
+                    v-for="p in transaction.parts"
+                    :key="p.id"
+                    type="button"
+                    class="g-chip"
+                    :class="{ on: chosenPart === p.id }"
+                    :title="p.split_note ?? undefined"
+                    @click="chosenPart = p.id"
+                >
+                    {{ catName(p.category_id) }} {{ eur(p.net_amount) }}
+                </button>
+            </div>
+        </div>
+
+        <template v-if="needsPart"></template>
+        <template v-else-if="remaining > 0">
             <div style="display: flex; gap: 6px; background: var(--g-track); padding: 4px; border-radius: 13px; margin-bottom: 18px">
                 <button type="button" :style="tabStyle('new')" @click="tab = 'new'">Nové vrátenie</button>
                 <button type="button" :style="tabStyle('pair')" @click="tab = 'pair'">Spárovať príjem</button>
@@ -455,12 +484,12 @@ function tabStyle(v: string) {
                 margin-bottom: 18px;
             "
         >
-            Celý nákup je vrátený — v analýzach ťa nestál nič.
+            {{ part ? 'Celá táto časť je vrátená' : 'Celý nákup je vrátený' }} — v analýzach ťa nestál{{ part ? 'a' : '' }} nič.
         </div>
 
         <div class="gros-actions">
             <button type="button" class="gros-submit alt" @click="emit('close')">Zavrieť</button>
-            <button v-if="remaining > 0 && tab === 'new'" type="button" class="gros-submit" :disabled="form.processing" @click="submit">
+            <button v-if="!needsPart && remaining > 0 && tab === 'new'" type="button" class="gros-submit" :disabled="form.processing" @click="submit">
                 Zaznamenať vrátenie
             </button>
         </div>
