@@ -145,6 +145,21 @@ class IncomeForecast
     }
 
     /**
+     * Kedy sa prejaví splátka strhávaná z výplaty: v deň, keď má v mesiaci
+     * splátky prísť výplata. Kým nie je zapísaná, výplata ešte len príde.
+     *
+     * @param  list<array<string, mixed>>  $months  mesiace z forUser()
+     */
+    public function deductionDate(array $months, CarbonImmutable $due): string
+    {
+        $today = CarbonImmutable::today();
+        $ym = max($due->format('Y-m'), $today->format('Y-m'));
+        $date = array_column($months, 'date', 'ym')[$ym] ?? $due->toDateString();
+
+        return max($date, $today->addDay()->toDateString());
+    }
+
+    /**
      * Príjem, ktorý si používateľ pre mesiac zadal sám.
      *
      * @return array<string, float>

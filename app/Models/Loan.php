@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Loan extends Model
 {
-    protected $fillable = ['user_id', 'account_id', 'category_id', 'kind', 'name', 'balance', 'principal', 'payment', 'rate', 'next_payment', 'started_at', 'asset_value', 'asset_valued_at', 'asset_depreciation', 'color'];
+    protected $fillable = ['user_id', 'account_id', 'category_id', 'kind', 'name', 'balance', 'principal', 'payment', 'rate', 'next_payment', 'from_wage', 'started_at', 'asset_value', 'asset_valued_at', 'asset_depreciation', 'color'];
 
     protected $appends = ['asset_value_now'];
 
@@ -19,6 +19,7 @@ class Loan extends Model
         'payment' => 'decimal:2',
         'rate' => 'decimal:2',
         'next_payment' => 'date',
+        'from_wage' => 'boolean',
         'started_at' => 'date',
         'asset_value' => 'decimal:2',
         'asset_valued_at' => 'date',

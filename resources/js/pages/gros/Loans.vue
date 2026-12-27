@@ -19,6 +19,7 @@ interface Loan {
     payment: number | string;
     rate: number | string;
     next_payment: string;
+    from_wage: boolean;
     started_at: string | null;
     asset_value_now: number | null;
     asset_depreciation: number | string | null;
@@ -317,7 +318,7 @@ function paidPct(l: Loan): number {
                             </div>
                             <div>
                                 <dt>{{ l.kind === 'owe' ? 'Ďalšia splátka' : 'Termín vrátenia' }}</dt>
-                                <dd>{{ formatDate(l.next_payment) }}</dd>
+                                <dd>{{ l.from_wage ? `z výplaty, ${monthName(l.next_payment)}` : formatDate(l.next_payment) }}</dd>
                             </div>
                             <template v-if="plans[l.id]?.ok">
                                 <div>

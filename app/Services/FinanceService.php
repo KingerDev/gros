@@ -43,7 +43,10 @@ class FinanceService
         return (float) $user->accounts()->sum('balance');
     }
 
-    /** Najbližšie platby v horizonte N dní: predplatné + splátky úverov, zoradené podľa dátumu. */
+    /**
+     * Najbližšie platby v horizonte N dní: predplatné + splátky úverov, zoradené podľa dátumu.
+     * Splátka strhávaná z výplaty je v zozname v deň výplaty, ale nie v súčte — z účtu neodíde.
+     */
     public function upcomingPayments(User $user, int $days = 30): array
     {
         $limit = CarbonImmutable::today()->addDays($days)->toDateString();
@@ -66,21 +69,26 @@ class FinanceService
             ->where('balance', '>', 0)
             ->whereNotNull('next_payment')
             ->where('next_payment', '<=', $limit)
-            ->get(['name', 'payment', 'next_payment', 'color'])
+            ->get(['name', 'payment', 'next_payment', 'from_wage', 'color']);
+        $forecast = app(IncomeForecast::class);
+        $months = $loans->contains('from_wage', true) ? $forecast->forUser($user, intdiv($days, 28) + 1)['months'] : [];
+        $loans = $loans
             ->map(fn ($l) => [
                 'name' => $l->name,
                 'amount' => (float) $l->payment,
-                'date' => $l->next_payment->toDateString(),
+                'date' => $l->from_wage ? $forecast->deductionDate($months, $l->next_payment->toImmutable()) : $l->next_payment->toDateString(),
                 'color' => $l->color,
                 'kind' => 'loan',
-            ]);
+                'from_wage' => $l->from_wage,
+            ])
+            ->where('date', '<=', $limit);
 
         $items = $subs->concat($loans)->sortBy('date')->values();
 
         return [
             'items' => $items->take(8)->all(),
             'count' => $items->count(),
-            'total' => round((float) $items->sum('amount'), 2),
+            'total' => round((float) $items->reject(fn ($i) => $i['from_wage'] ?? false)->sum('amount'), 2),
             'days' => $days,
         ];
     }

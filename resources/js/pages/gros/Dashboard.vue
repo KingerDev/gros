@@ -27,6 +27,7 @@ interface UpcomingItem {
     date: string;
     color: string;
     kind: 'subscription' | 'loan';
+    from_wage?: boolean;
 }
 interface NetWorthMonth {
     ym: string;
@@ -673,7 +674,7 @@ function budgetColor(b: BudgetRow): string {
                 <section class="card payments">
                     <header class="head">
                         <h2 class="font-display">Platby na {{ upcoming.days }} dní</h2>
-                        <span v-if="upcoming.items.length">spolu {{ eur(upcoming.total) }}</span>
+                        <span v-if="upcoming.items.length">z účtov {{ eur(upcoming.total) }}</span>
                     </header>
                     <template v-if="upcoming.items.length">
                         <PaymentsTimeline :items="upcoming.items" :days="upcoming.days" />
@@ -1247,6 +1248,7 @@ a.row:hover > span {
 /* rozpočty a ciele */
 .meters {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 15px;
     margin-top: 14px;
 }

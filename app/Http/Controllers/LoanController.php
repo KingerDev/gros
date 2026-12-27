@@ -77,7 +77,7 @@ class LoanController extends Controller
     {
         $userId = $request->user()->id;
 
-        return $request->validate([
+        $data = $request->validate([
             'kind' => ['required', Rule::in(['owe', 'lent'])],
             'name' => ['required', 'string', 'max:120'],
             'balance' => ['required', 'numeric', 'min:0'],
@@ -85,11 +85,19 @@ class LoanController extends Controller
             'payment' => ['required', 'numeric', 'min:0'],
             'rate' => ['required', 'numeric', 'min:0'],
             'next_payment' => ['required', 'date'],
+            'from_wage' => ['sometimes', 'boolean'],
             'started_at' => ['nullable', 'date', 'before_or_equal:today'],
             'asset_value' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
             'asset_depreciation' => ['nullable', 'numeric', 'min:0', 'max:99'],
             'account_id' => ['nullable', Rule::exists('accounts', 'id')->where('user_id', $userId)],
             'category_id' => ['nullable', Rule::exists('categories', 'id')->where('user_id', $userId)],
         ]);
+
+        // z výplaty sa strháva len to, čo dlžím ja
+        if ($data['kind'] === 'lent') {
+            $data['from_wage'] = false;
+        }
+
+        return $data;
     }
 }

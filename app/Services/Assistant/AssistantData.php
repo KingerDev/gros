@@ -169,6 +169,7 @@ class AssistantData
                     'payment' => (float) $l->payment,
                     'rate_pct' => (float) $l->rate,
                     'next_payment' => $l->next_payment,
+                    'deducted_from_wage' => $l->from_wage,
                     'started_at' => $l->started_at,
                     'asset_value_now' => $l->asset_value_now,
                 ])->all(),

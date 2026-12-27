@@ -48,7 +48,7 @@ class OutlookService
 
         $income = $this->income->forUser($user, $this->monthsBetween($today, $last));
         $habits = $this->habits($user);
-        $payments = $this->payments($user, $today, $last);
+        $payments = $this->payments($user, $today, $last, $income['months']);
         $cash = $this->finance->cash($user);
 
         $flows = $this->flows($today, $last, $income['months'], $habits, $payments);
@@ -190,10 +190,12 @@ class OutlookService
 
     /**
      * Platby so známym dátumom od zajtra do $last; príjem zo splátok pôžičky je záporný.
+     * Splátka strhávaná z výplaty odíde v ten istý deň, keď výplata príde.
      *
+     * @param  list<array<string, mixed>>  $months  odhad príjmu po mesiacoch
      * @return list<array{date: string, name: string, amount: float, kind: string, yearly: bool}>
      */
-    protected function payments(User $user, CarbonImmutable $today, CarbonImmutable $last): array
+    protected function payments(User $user, CarbonImmutable $today, CarbonImmutable $last, array $months): array
     {
         $out = [];
 
@@ -206,7 +208,11 @@ class OutlookService
 
         foreach ($user->loans()->whereNotNull('next_payment')->where('payment', '>', 0)->where('balance', '>', 0)->get() as $l) {
             $balance = (float) $l->balance;
-            foreach ($this->dates($l->next_payment->toImmutable(), 1, $today, $last) as $date) {
+            $first = $l->next_payment->toImmutable();
+            $dates = $l->from_wage
+                ? $this->wageDates($first, $today, $last, $months)
+                : $this->dates($first, 1, $today, $last);
+            foreach ($dates as $date) {
                 // posledná splátka nepresiahne zostatok s úrokom — ako RecurringPaymentService
                 $interest = round($balance * (float) $l->rate / 100 / 12, 2);
                 $amount = min((float) $l->payment, $balance + $interest);
@@ -230,6 +236,25 @@ class OutlookService
         }
 
         usort($out, fn ($a, $b) => [$a['date'], $b['amount']] <=> [$b['date'], $a['amount']]);
+
+        return $out;
+    }
+
+    /**
+     * Dni výplat od mesiaca najbližšej splátky.
+     *
+     * @param  list<array<string, mixed>>  $months
+     * @return list<string>
+     */
+    protected function wageDates(CarbonImmutable $first, CarbonImmutable $today, CarbonImmutable $last, array $months): array
+    {
+        $out = [];
+        for ($m = $first->max($today)->startOfMonth(); $m->lte($last); $m = $m->addMonth()) {
+            $date = $this->income->deductionDate($months, $m);
+            if ($date <= $last->toDateString()) {
+                $out[] = $date;
+            }
+        }
 
         return $out;
     }

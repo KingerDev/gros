@@ -4,6 +4,7 @@ import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
 import Modal from '@/components/gros/Modal.vue';
 import { useGros } from '@/composables/useGros';
 import { useForm } from '@inertiajs/vue3';
+import { Check } from 'lucide-vue-next';
 import { computed, watch } from 'vue';
 
 interface LoanEdit {
@@ -15,6 +16,7 @@ interface LoanEdit {
     payment: number | string;
     rate: number | string;
     next_payment: string;
+    from_wage?: boolean;
     started_at: string | null;
     asset_value_now?: number | null;
     asset_depreciation?: number | string | null;
@@ -30,7 +32,7 @@ interface AccountOption {
 const props = defineProps<{ loan?: LoanEdit | null; accounts: AccountOption[] }>();
 const emit = defineEmits<{ close: [] }>();
 
-const { categoryById } = useGros();
+const { categoryById, primary } = useGros();
 const editing = computed(() => !!props.loan);
 const s = (v: number | string | undefined) => (v === 0 || v ? String(v).replace('.', ',') : '');
 
@@ -42,6 +44,7 @@ const form = useForm<{
     payment: string;
     rate: string;
     next_payment: string;
+    from_wage: boolean;
     started_at: string;
     asset_value: string;
     asset_depreciation: string;
@@ -55,6 +58,7 @@ const form = useForm<{
     payment: s(props.loan?.payment),
     rate: s(props.loan?.rate),
     next_payment: props.loan?.next_payment?.slice(0, 10) ?? new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    from_wage: props.loan?.from_wage ?? false,
     started_at: props.loan?.started_at?.slice(0, 10) ?? '',
     // dnešná (už odpísaná) hodnota — prepísaním vznikne nové ocenenie
     asset_value: s(props.loan?.asset_value_now ?? undefined),
@@ -98,6 +102,7 @@ function submit() {
         principal: num2(d.principal) || num2(d.balance),
         payment: num2(d.payment),
         rate: num2(d.rate),
+        from_wage: d.kind === 'owe' && d.from_wage,
         started_at: d.started_at || null,
         asset_value: d.kind === 'owe' && d.asset_value.trim() !== '' ? num2(d.asset_value) : null,
         asset_depreciation: d.kind === 'owe' && d.asset_value.trim() !== '' ? num2(d.asset_depreciation) : null,
@@ -155,6 +160,24 @@ function destroy() {
         <div v-if="form.errors.started_at" style="color: var(--g-bad); font-size: 12px; font-weight: 600; margin: -8px 0 16px">
             Začiatok nemôže byť v budúcnosti.
         </div>
+        <button
+            v-if="form.kind === 'owe'"
+            type="button"
+            class="wage"
+            role="switch"
+            :aria-checked="form.from_wage"
+            @click="form.from_wage = !form.from_wage"
+        >
+            <span class="box" :style="form.from_wage ? { background: primary, borderColor: primary } : undefined">
+                <Check v-if="form.from_wage" :size="14" :stroke-width="3.2" />
+            </span>
+            <span>
+                <b>Strháva sa z výplaty</b>
+                <small>
+                    Z účtu neodchádza, výplata príde o splátku nižšia. Výplatu zapisuj celú, pred strhnutím. Splátka sa zapíše spolu s ňou.
+                </small>
+            </span>
+        </button>
         <div v-if="form.kind === 'owe'" style="margin-bottom: 16px">
             <div style="display: flex; gap: 12px; flex-wrap: wrap">
                 <div style="flex: 1; min-width: 130px">
@@ -204,3 +227,46 @@ function destroy() {
         </div>
     </Modal>
 </template>
+
+<style scoped>
+.wage {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    width: 100%;
+    margin-bottom: 16px;
+    padding: 14px;
+    border: 1.5px solid var(--g-line);
+    border-radius: 14px;
+    background: var(--g-raise);
+    text-align: left;
+}
+.box {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    margin-top: 1px;
+    border: 1.5px solid var(--g-line-2);
+    border-radius: 7px;
+    background: var(--g-card);
+    color: var(--g-card);
+}
+.wage b,
+.wage small {
+    display: block;
+}
+.wage b {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--g-ink);
+}
+.wage small {
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.45;
+    color: var(--g-ink-3);
+}
+</style>

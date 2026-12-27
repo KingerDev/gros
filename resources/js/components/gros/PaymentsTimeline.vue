@@ -10,6 +10,7 @@ interface Item {
     date: string;
     color: string;
     kind: 'subscription' | 'loan';
+    from_wage?: boolean;
 }
 const props = defineProps<{ items: Item[]; days: number }>();
 const { eur } = useGros();
@@ -93,7 +94,9 @@ const ticks = computed(() => {
                 @pointerleave="active = null"
             >
                 <span class="key" :style="{ background: r.color || 'var(--g-accent)' }"></span>
-                <span class="name">{{ r.name }}<small v-if="r.kind === 'loan'"> splátka</small></span>
+                <span class="name"
+                    >{{ r.name }}<small v-if="r.kind === 'loan'">{{ r.from_wage ? ' z výplaty' : ' splátka' }}</small></span
+                >
                 <span class="when">{{ r.when }}</span>
                 <strong>{{ eur(r.amount) }}</strong>
             </li>

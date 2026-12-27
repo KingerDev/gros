@@ -106,7 +106,8 @@ class AttentionService
         foreach ($due($user->subscriptions()) as $s) {
             $payments->push(['key' => 'sub'.$s->id, 'account_id' => $s->account_id, 'name' => $s->name, 'date' => $s->next_payment->toDateString(), 'change' => -(float) $s->amount]);
         }
-        foreach ($due($user->loans()->where('payment', '>', 0)->where('balance', '>', 0)) as $l) {
+        // splátka strhnutá z výplaty z účtu neodchádza, nemá na čo chýbať
+        foreach ($due($user->loans()->where('payment', '>', 0)->where('balance', '>', 0)->where('from_wage', false)) as $l) {
             // posledná splátka nepresiahne zostatok s úrokom — rovnako ako RecurringPaymentService
             $amount = min((float) $l->payment, (float) $l->balance * (1 + (float) $l->rate / 100 / 12));
             $payments->push(['key' => 'loan'.$l->id, 'account_id' => $l->account_id, 'name' => $l->name, 'date' => $l->next_payment->toDateString(), 'change' => $l->kind === 'lent' ? $amount : -$amount]);

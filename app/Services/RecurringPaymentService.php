@@ -15,9 +15,14 @@ use Illuminate\Support\Facades\DB;
  * vytvorí JEDNU transakciu na priradený účet, premietne ju do zostatku účtu
  * a posunie next_payment na najbližší budúci termín. Zameškané obdobia
  * nedobieha — aj keď je dátum dávno v minulosti, vznikne len jedna platba.
+ *
+ * Splátka strhávaná z výplaty nečaká na dátum, ale na zapísanú výplatu: skôr
+ * by na účte chýbali peniaze, ktoré na ňom v skutočnosti sú.
  */
 class RecurringPaymentService
 {
+    public function __construct(protected ExpenseClassifier $classifier) {}
+
     /**
      * Spracuje všetko splatné k danému dňu. Vracia počet vytvorených transakcií.
      * S $user spracuje len jeho platby (lenivé spracovanie pri načítaní stránky).
@@ -71,7 +76,10 @@ class RecurringPaymentService
             ->whereNotNull('account_id')
             ->whereNotNull('next_payment')
             ->where('payment', '>', 0)
-            ->whereDate('next_payment', '<=', $today->toDateString())
+            ->where(fn ($q) => $q
+                ->whereDate('next_payment', '<=', $today->toDateString())
+                // výplata môže prísť aj pred dňom splátky
+                ->orWhere(fn ($q) => $q->where('from_wage', true)->whereDate('next_payment', '<=', $today->endOfMonth()->toDateString())))
             ->get();
 
         foreach ($loans as $loan) {
@@ -92,7 +100,19 @@ class RecurringPaymentService
                 $interest = round($remaining * (float) $loan->rate / 100 / 12, 2);
                 $amount = min((float) $loan->payment, $remaining + $interest);
 
-                if ($this->post($loan->user_id, (int) $loan->account_id, $loan->category_id, $type, $amount, $due, $loan->name, 'loan', (int) $loan->id)) {
+                $accountId = (int) $loan->account_id;
+                $date = $due;
+                if ($loan->from_wage) {
+                    $wage = $this->wageOf($loan, $amount, $due, $today);
+                    if (! $wage && $due->isSameMonth($today)) {
+                        return; // výplata ešte len príde
+                    }
+                    // mesiac bez zapísanej výplaty: splátka ostáva na svojom dátume a účte
+                    $date = $wage ? CarbonImmutable::parse($wage->date) : $due;
+                    $accountId = (int) ($wage->account_id ?? $loan->account_id);
+                }
+
+                if ($this->post($loan->user_id, $accountId, $loan->category_id, $type, $amount, $date, $loan->name, 'loan', (int) $loan->id)) {
                     $created++;
                 }
 
@@ -101,7 +121,7 @@ class RecurringPaymentService
                 // Posuň dátum na najbližší budúci termín.
                 do {
                     $due = $due->addMonthNoOverflow();
-                } while ($due->lessThanOrEqualTo($today));
+                } while ($loan->from_wage ? $due->endOfMonth()->lessThan($today) : $due->lessThanOrEqualTo($today));
 
                 $loan->next_payment = $due->toDateString();
                 $loan->save();
@@ -109,6 +129,20 @@ class RecurringPaymentService
         }
 
         return $created;
+    }
+
+    /** Prvý príjem v mesiaci splátky, z ktorého sa dala strhnúť. */
+    protected function wageOf(Loan $loan, float $amount, CarbonImmutable $due, CarbonImmutable $today): ?Transaction
+    {
+        return $this->classifier->excludeSavings($loan->user->transactions()->getQuery(), $loan->user)
+            ->where('type', 'income')
+            ->whereNull('refund_for_id')
+            ->where('amount', '>=', $amount)
+            ->whereDate('date', '>=', $due->startOfMonth()->toDateString())
+            ->whereDate('date', '<=', $due->endOfMonth()->min($today)->toDateString())
+            ->orderBy('date')
+            ->orderBy('id')
+            ->first();
     }
 
     /**
