@@ -22,6 +22,15 @@ interface Month {
     reference: number | null;
 }
 type Goal = GoalPlan & { missing: number | null; ready_on: string | null };
+/** Veľký výdavok, ktorý sa zrejme nezopakuje. */
+interface OneOff {
+    id: number;
+    date: string;
+    category_id: number | null;
+    note: string | null;
+    amount: number;
+    recurring: boolean;
+}
 interface Sourced {
     value: number;
     source: 'own' | 'retirement' | 'average';
@@ -34,7 +43,7 @@ const props = defineProps<{
         from: string;
         to: string;
         income: { months: Month[]; average: number; weakest: number | null; strongest: number | null; count: number; cautious: boolean };
-        habits: { months: number; everyday: number; housing: number; events: number; invest_share: number; invest: number };
+        habits: { months: number; everyday: number; housing: number; events: number; invest_share: number; invest: number; one_offs: OneOff[] };
         payments: { date: string; name: string; amount: number; kind: 'subscription' | 'loan' | 'lent' | 'event'; yearly: boolean }[];
         flows: Record<'income' | 'low' | 'spend' | 'fixed' | 'invest' | 'invest_low', number[]>;
         goal_line: number[];
@@ -57,7 +66,7 @@ const props = defineProps<{
     fixedIncome: number | null;
 }>();
 
-const { eur, eurS, num, formatDate } = useGros();
+const { eur, eurS, num, formatDate, catName } = useGros();
 
 const fmtMonth = new Intl.DateTimeFormat('sk-SK', { month: 'long', year: 'numeric' });
 const monthName = (iso: string) => fmtMonth.format(parseDay(iso));
@@ -169,6 +178,14 @@ function origin(m: Month): string {
 }
 const topMonth = computed(() => Math.max(1, ...props.outlook.income.months.map((m) => m.expected)));
 
+// ── Jednorazové výdavky ──────────────────────────────────────────────────
+const oneOffs = computed(() => props.outlook.habits.one_offs);
+const skipped = computed(() => oneOffs.value.filter((o) => !o.recurring).reduce((s, o) => s + o.amount, 0));
+function toggleOneOff(o: OneOff) {
+    saving.value = true;
+    router.post('/outlook/one-off', { id: o.id, recurring: !o.recurring }, { preserveScroll: true, onFinish: () => (saving.value = false) });
+}
+
 // ── Ciele ────────────────────────────────────────────────────────────────
 const goalModal = ref(false);
 const editGoal = ref<Goal | null>(null);
@@ -248,7 +265,7 @@ const inputRows = computed(() =>
         {
             label: 'Bežné míňanie',
             value: `${eur(h.value.everyday)}/mes.`,
-            note: `Priemer za ${h.value.months} mes. aj s jednorazovkami. Bez udalostí, splátok a predplatného.`,
+            note: `Priemer za ${h.value.months} mes. bez jednorazových výdavkov, udalostí, splátok a predplatného.`,
         },
         { label: 'Predplatné do konca výhľadu', value: eur(paid('subscription')), note: 'Podľa dátumov, ročné platby naraz v ich mesiaci.' },
         { label: 'Splátky do konca výhľadu', value: eur(paid('loan')), note: 'Podľa dátumov z Úverov, kým nie sú splatené.' },
@@ -442,6 +459,37 @@ const inputRows = computed(() =>
                         </template>
                         <template v-else>Nastav cenu a uvidíš, od ktorého dňa na ňu budeš mať.</template>
                     </p>
+                </section>
+
+                <section v-if="oneOffs.length" class="g-card">
+                    <div class="g-head">
+                        <h2>Čo sa už nezopakuje</h2>
+                        <span>posledných {{ outlook.habits.months }} mes.</span>
+                    </div>
+                    <p class="g-note" style="margin-top: 4px">
+                        <template v-if="skipped > 0">Veľké výdavky spolu za {{ eur(skipped) }}, s ktorými výhľad do budúcna neráta. </template>
+                        Ak niečo z toho príde znova, prepni to. Platí to aj pre <Link href="/reserve">Rezervu</Link>.
+                    </p>
+                    <ul class="offs">
+                        <li v-for="o in oneOffs" :key="o.id">
+                            <span class="what">
+                                {{ o.note || (o.category_id ? catName(o.category_id) : 'Bez popisu') }}
+                                <small>{{ formatDate(o.date) }}</small>
+                            </span>
+                            <button
+                                type="button"
+                                class="g-pill"
+                                :class="{ warn: o.recurring }"
+                                :aria-pressed="o.recurring"
+                                :aria-label="`${o.note || 'Výdavok'}: ${o.recurring ? 'opakuje sa' : 'jednorazovo'}`"
+                                :disabled="saving"
+                                @click="toggleOneOff(o)"
+                            >
+                                {{ o.recurring ? 'opakuje sa' : 'jednorazovo' }}
+                            </button>
+                            <b>{{ eur(o.amount) }}</b>
+                        </li>
+                    </ul>
                 </section>
 
                 <section class="g-card">
@@ -717,6 +765,35 @@ const inputRows = computed(() =>
 }
 .pairs > * {
     flex-basis: 45%;
+}
+.offs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+    gap: 0 36px;
+    margin-top: 10px;
+}
+.offs li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--g-line);
+}
+.offs .what {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+.offs small {
+    display: block;
+    font-size: 12px;
+    color: var(--g-ink-3);
+}
+.offs b {
+    min-width: 82px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
 }
 .together {
     display: flex;

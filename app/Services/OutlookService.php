@@ -116,10 +116,12 @@ class OutlookService
 
     /**
      * Ako človek míňa a investuje, z ukončených mesiacov (najviac 12). Bežné
-     * míňanie je s jednorazovkami — nejaká príde vždy — ale bez udalostí,
-     * splátok a predplatného, ktoré idú do výhľadu zvlášť podľa dátumu.
+     * míňanie je bez udalostí, splátok a predplatného, ktoré idú do výhľadu
+     * zvlášť podľa dátumu, a bez jednorazoviek: strojček či akontácia by inak
+     * strašili každý ďalší mesiac. Čo z nich sa opakuje, určuje používateľ —
+     * spoločne s Rezervou.
      *
-     * @return array{months: int, everyday: float, housing: float, events: float, invest_share: float, invest: float}
+     * @return array{months: int, everyday: float, housing: float, events: float, invest_share: float, invest: float, one_offs: list<array<string, mixed>>}
      */
     public function habits(User $user): array
     {
@@ -127,7 +129,7 @@ class OutlookService
         $yms = array_keys($history);
         $count = count($yms);
         if ($count === 0) {
-            return ['months' => 0, 'everyday' => 0.0, 'housing' => 0.0, 'events' => 0.0, 'invest_share' => 0.0, 'invest' => 0.0];
+            return ['months' => 0, 'everyday' => 0.0, 'housing' => 0.0, 'events' => 0.0, 'invest_share' => 0.0, 'invest' => 0.0, 'one_offs' => []];
         }
 
         $from = CarbonImmutable::parse($yms[0].'-01');
@@ -151,6 +153,10 @@ class OutlookService
         $rows = $rows->whereNotIn('id', $byHand->all());
 
         [$events, $everyday] = $rows->partition(fn ($t) => $t->event_id !== null);
+        $flagged = $this->classifier->oneOffIds($everyday, $count);
+        $recurring = array_map('intval', $user->reserve_profile['recurring_transaction_ids'] ?? []);
+        $oneOffs = $everyday->whereIn('id', $flagged);
+        $everyday = $everyday->reject(fn ($t) => in_array($t->id, $flagged, true) && ! in_array($t->id, $recurring, true));
         $housing = $this->classifier->groupIds($user, ['bývanie', 'housing']);
 
         $savingsIds = $this->classifier->savingsCategoryIds($user);
@@ -170,6 +176,15 @@ class OutlookService
             // podiel z príjmu, nie suma: v slabom mesiaci sa investuje menej
             'invest_share' => $income > 0 ? round(min(1, max(0, $invested / $income)), 4) : 0.0,
             'invest' => round(max(0, $invested) / $count, 2),
+            // veľké výdavky, ktoré v bežnom míňaní nie sú (ak nie sú označené ako opakujúce sa)
+            'one_offs' => $oneOffs->sortByDesc('net_amount')->map(fn ($t) => [
+                'id' => $t->id,
+                'date' => $t->date->toDateString(),
+                'category_id' => $t->category_id,
+                'note' => $t->note,
+                'amount' => round((float) $t->net_amount, 2),
+                'recurring' => in_array($t->id, $recurring, true),
+            ])->values()->all(),
         ];
     }
 

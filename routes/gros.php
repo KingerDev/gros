@@ -94,6 +94,7 @@ Route::post('retirement', [RetirementController::class, 'store'])->name('retirem
 Route::get('outlook', [OutlookController::class, 'index'])->name('outlook.index');
 Route::post('outlook/income', [OutlookController::class, 'income'])->name('outlook.income');
 Route::post('outlook/after', [OutlookController::class, 'after'])->name('outlook.after');
+Route::post('outlook/one-off', [OutlookController::class, 'oneOff'])->name('outlook.one-off');
 
 // Koľko stojí auto
 Route::get('car', CarController::class)->name('car');

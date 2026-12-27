@@ -258,6 +258,36 @@ class OutlookTest extends TestCase
         $this->assertEqualsWithDelta(250 - 300 * (11 + 9) / 31, $lowest['balance'], 0.02);
     }
 
+    public function test_a_one_off_does_not_haunt_every_month_ahead(): void
+    {
+        $this->seasonalYear();
+        $this->user->update(['reserve_profile' => ['months' => 4]]);
+        $dentist = $this->txn('2026-05-18', 2_400, $this->category('Zdravie'), ['note' => 'Strojček']);
+        $habits = fn () => app(OutlookService::class)->habits($this->user->fresh());
+
+        $this->assertSame(300.0, $habits()['everyday']);
+        $this->assertSame(300.0, app(OutlookService::class)->afterSchool($this->user)['everyday']);
+        $this->assertCount(1, $habits()['one_offs']);
+        $this->assertFalse($habits()['one_offs'][0]['recurring']);
+
+        // „opakuje sa" ho vráti do priemeru, aj v Rezerve
+        $this->actingAs($this->user)->post('/outlook/one-off', ['id' => $dentist->id, 'recurring' => true])->assertRedirect();
+        $this->assertSame(500.0, $habits()['everyday']);
+        $this->assertTrue($habits()['one_offs'][0]['recurring']);
+        $this->assertEquals(['months' => 4, 'recurring_transaction_ids' => [$dentist->id]], $this->user->fresh()->reserve_profile);
+
+        $this->actingAs($this->user->fresh())->post('/outlook/one-off', ['id' => $dentist->id, 'recurring' => false]);
+        $this->assertSame(300.0, $habits()['everyday']);
+    }
+
+    public function test_only_own_expenses_can_be_marked_as_repeating(): void
+    {
+        $this->seasonalYear();
+        $foreign = $this->txn('2026-05-18', 2_400);
+
+        $this->actingAs(User::factory()->create())->post('/outlook/one-off', ['id' => $foreign->id, 'recurring' => true])->assertSessionHasErrors('id');
+    }
+
     public function test_a_payment_known_by_date_is_not_in_everyday_spending_too(): void
     {
         $this->seasonalYear();

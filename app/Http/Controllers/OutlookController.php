@@ -6,6 +6,7 @@ use App\Services\OutlookService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -51,6 +52,25 @@ class OutlookController extends Controller
         $user->update(['outlook' => ['income' => $own] + ($user->outlook ?? [])]);
 
         return back()->with('success', isset($data['amount']) ? 'Príjem mesiaca uložený.' : 'Mesiac sa opäť odhaduje.');
+    }
+
+    /** Či sa veľký výdavok zopakuje. Rozhodnutie platí aj pre Rezervu. */
+    public function oneOff(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        $data = $request->validate([
+            'id' => ['required', 'integer', Rule::exists('transactions', 'id')->where('user_id', $user->id)],
+            'recurring' => ['required', 'boolean'],
+        ]);
+
+        $id = (int) $data['id'];
+        $ids = array_values(array_diff(array_map('intval', $user->reserve_profile['recurring_transaction_ids'] ?? []), [$id]));
+        if ($data['recurring']) {
+            $ids[] = $id;
+        }
+        $user->update(['reserve_profile' => ['recurring_transaction_ids' => $ids] + ($user->reserve_profile ?? [])]);
+
+        return back()->with('success', $data['recurring'] ? 'Ráta sa medzi bežné výdavky.' : 'Do budúcna sa neráta.');
     }
 
     /** Predstava o mesiaci po škole. Plán v Dôchodku nemení. */
