@@ -241,6 +241,26 @@ class EmergencyFundTest extends TestCase
         $this->assertSame(900.0, $expenses['essential']);
     }
 
+    public function test_loan_payments_entered_by_hand_are_neither_doubled_nor_one_offs(): void
+    {
+        $this->monthly('Nájom', 500);
+        $leasing = $this->category('Lízing');
+        Loan::create([
+            'user_id' => $this->user->id, 'category_id' => $leasing->id, 'kind' => 'owe', 'name' => 'Auto', 'balance' => 16_000,
+            'principal' => 19_200, 'payment' => 400, 'rate' => 0,
+            'next_payment' => CarbonImmutable::today()->addMonth()->toDateString(), 'color' => '#4c8dff',
+        ]);
+        foreach ([5, 6, 7] as $monthsAgo) {
+            $this->transaction($leasing, 400, $monthsAgo);
+        }
+
+        $fund = app(EmergencyFundService::class);
+        $expenses = $fund->essentialExpenses($this->user->fresh(), $fund->profile($this->user));
+
+        $this->assertSame(900.0, $expenses['essential']);
+        $this->assertSame([], $expenses['one_offs']);
+    }
+
     // ── Jednorazové výdavky ─────────────────────────────────────────────
 
     public function test_a_one_off_spike_is_kept_out_of_the_average(): void

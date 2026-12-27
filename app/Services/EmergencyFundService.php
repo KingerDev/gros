@@ -146,9 +146,7 @@ class EmergencyFundService
         // Splátky úverov sa berú z modelu úveru, nie z transakcií — sú
         // zmluvne dané, platia sa aj v mesiaci, keď sa zabudlo zaúčtovať,
         // a rovno tým odpadá dvojité počítanie.
-        $transactions = $user->transactions()->analyzed()
-            ->where('type', 'expense')
-            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'loan'))
+        $transactions = $this->classifier->excludeLoanPayments($user->transactions()->analyzed()->where('type', 'expense'), $user)
             ->whereDate('date', '>=', $from->toDateString())->whereDate('date', '<=', $to->toDateString())
             ->get(['id', 'category_id', 'event_id', 'date', 'note', 'amount', 'refunded_amount']);
 

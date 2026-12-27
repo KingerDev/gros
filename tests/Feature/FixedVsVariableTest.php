@@ -71,6 +71,20 @@ class FixedVsVariableTest extends TestCase
         $this->assertSame(0.0, $month['variable']);
     }
 
+    public function test_a_loan_payment_entered_by_hand_counts_as_fixed(): void
+    {
+        $this->user->loans()->create([
+            'category_id' => $this->category->id, 'kind' => 'owe', 'name' => 'Auto', 'balance' => 16_000, 'principal' => 19_200,
+            'payment' => 400, 'rate' => 0, 'next_payment' => CarbonImmutable::today()->addMonth()->toDateString(), 'color' => '#4c8dff',
+        ]);
+        $this->txn(['amount' => 400]);
+        // akontácia je v tej istej kategórii, ale nie je to splátka
+        $this->txn(['amount' => 4_000, 'note' => 'Akontácia']);
+
+        $this->assertSame(400.0, $this->currentMonth()['fixed']);
+        $this->assertSame(4_000.0, $this->currentMonth()['variable']);
+    }
+
     public function test_a_single_subscription_payment_counts_as_fixed(): void
     {
         $this->txn(['amount' => 19.99, 'note' => 'Netflix', 'source' => 'subscription', 'source_id' => 1]);

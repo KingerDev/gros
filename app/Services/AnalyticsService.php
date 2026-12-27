@@ -340,7 +340,8 @@ class AnalyticsService
     /**
      * Fixné vs. voľné výdavky po mesiacoch. Za fixné považujeme:
      *  a) splátky úverov/lízingov a predplatné — tie appka generuje sama,
-     *     takže o ich záväznosti vieme naisto už od prvej splátky;
+     *     takže o ich záväznosti vieme naisto už od prvej splátky; splátka
+     *     zapísaná rukou sa spozná podľa kategórie úveru a presnej výšky;
      *  b) ručne zapísané platby s rovnakou poznámkou, ktoré chodia raz do
      *     mesiaca v podobnej sume aspoň 3 mesiace — nájom, energie a podobne.
      *     Samotná poznámka nestačí: obchod, kam chodíš nakupovať, ani liečba
@@ -351,14 +352,17 @@ class AnalyticsService
         $today = CarbonImmutable::today();
         $start = $today->startOfMonth()->subMonths($months - 1);
 
+        $variable = $this->classifier->excludeLoanPayments($this->spending($user), $user)
+            ->where('date', '>=', $start->toDateString())
+            ->pluck('id')->flip();
         $rows = $this->spending($user)
             ->where('date', '>=', $start->toDateString())
-            ->get(['amount', 'refunded_amount', 'note', 'date', 'source'])
+            ->get(['id', 'amount', 'refunded_amount', 'note', 'date', 'source'])
             ->map(fn ($t) => [
                 'ym' => $t->date->format('Y-m'),
                 'key' => mb_strtolower(trim((string) $t->note)),
                 'amount' => $t->net_amount,
-                'committed' => in_array($t->source, ['loan', 'subscription'], true),
+                'committed' => $t->source === 'subscription' || ! $variable->has($t->id),
             ]);
 
         // poznámka → obvyklá suma
