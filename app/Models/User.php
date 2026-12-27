@@ -46,6 +46,7 @@ class User extends Authenticatable
         'retire_spending',
         'retire_housing',
         'reserve_profile',
+        'outlook',
     ];
 
     public function accounts(): HasMany
@@ -172,6 +173,7 @@ class User extends Authenticatable
             'retire_spending' => 'decimal:2',
             'retire_housing' => 'decimal:2',
             'reserve_profile' => 'array',
+            'outlook' => 'array',
         ];
     }
 }

@@ -13,6 +13,7 @@ import { useFocusPanel } from '@/composables/useFocusPanel';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import type { CoinFaces } from '@/lib/coin';
+import { goalAdvice, goalPct, type GoalPlan as Goal } from '@/lib/goals';
 import { rangeChangeLabel } from '@/lib/gros';
 import type { WrappedResolution } from '@/lib/wrapped';
 import { Head, Link, router } from '@inertiajs/vue3';
@@ -53,14 +54,6 @@ interface BudgetRow {
     elapsed: number;
     total: number;
 }
-interface Goal {
-    id: number;
-    name: string;
-    target_amount: number;
-    saved_amount: number;
-    color: string;
-    deadline: string | null;
-}
 /** Na čo sa pozrieť: čísla zo servera, vety sa skladajú tu. */
 type Attention = { key: string } & (
     | { kind: 'short'; name: string; date: string; account_id: number; account: string; balance: number; due: number; missing: number }
@@ -91,6 +84,8 @@ interface Plan {
     income: number;
     fixed: number;
     savings: number;
+    /** Z `savings` podiel, ktorý si z príjmu pýtajú sporiace ciele. */
+    goals: number;
     disposable: number;
     spent: number;
     /** Z `spent` výdavky z udalostí — do tempa sa rátajú len raz. */
@@ -468,9 +463,6 @@ function budgetColor(b: BudgetRow): string {
     if (b.projected > b.limit_amount) return '#e8954e';
     return '#2ba35a';
 }
-function goalPct(g: Goal): number {
-    return g.target_amount > 0 ? Math.min(100, (g.saved_amount / g.target_amount) * 100) : 0;
-}
 </script>
 
 <template>
@@ -585,8 +577,10 @@ function goalPct(g: Goal): number {
                             <span>Fixné (predplatné, splátky)</span><strong>−{{ eur(plan.fixed) }}</strong>
                         </div>
                         <div v-if="plan.savings > 0" class="row">
-                            <span>Sporiaci cieľ</span><strong>−{{ eur(plan.savings) }}</strong>
+                            <span>{{ plan.goals >= plan.savings ? 'Na sporiace ciele' : 'Sporenie' }}</span
+                            ><strong>−{{ eur(plan.savings) }}</strong>
                         </div>
+                        <small v-if="plan.goals > 0 && plan.goals < plan.savings">z toho na ciele {{ eur(plan.goals) }}</small>
                         <div class="row sum">
                             <span>Voľné na mesiac</span><strong>{{ eurS(plan.disposable) }}</strong>
                         </div>
@@ -601,7 +595,7 @@ function goalPct(g: Goal): number {
                         <span v-else>Pri tomto tempe minieš asi {{ eur(plan.projectedSpend) }} a skončíš na {{ eurS(plan.projectedLeftover) }}.</span>
                     </p>
                     <p v-if="plan.incomeIsEstimate" class="foot-note">
-                        Príjem je odhad z histórie. <Link href="/settings/preferences">Nastaviť presný</Link>
+                        Príjem je odhad podľa minulých mesiacov. <Link href="/outlook">Zadať presný</Link>
                     </p>
                 </section>
 
@@ -688,7 +682,7 @@ function goalPct(g: Goal): number {
                                 >A ďalšie: {{ upcoming.count - upcoming.items.length }}.
                             </template>
                             Z hotovosti potom zostane <b :class="{ bad: upcomingAfter < 0 }">{{ eurS(upcomingAfter) }}</b
-                            >.
+                            >. <Link href="/outlook">Výhľad na 6 mesiacov</Link>
                         </p>
                     </template>
                     <p v-else class="foot-note">Žiadne platby v najbližších {{ upcoming.days }} dňoch.</p>
@@ -763,8 +757,9 @@ function goalPct(g: Goal): number {
                                 </div>
                                 <ProgressBar :pct="goalPct(g)" :color="g.color" :height="6" />
                                 <small
-                                    >{{ eur(g.saved_amount) }} z {{ eur(g.target_amount) }}, zostáva
-                                    {{ eur(Math.max(0, g.target_amount - g.saved_amount)) }}</small
+                                    >{{ eur(g.saved_amount) }} z {{ eur(g.target_amount)
+                                    }}<template v-if="g.remaining > 0">, zostáva {{ eur(g.remaining) }}</template
+                                    ><template v-if="g.deadline && goalAdvice(g)">, {{ goalAdvice(g) }}</template></small
                                 >
                             </button>
                         </div>

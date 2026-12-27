@@ -16,6 +16,8 @@ class SpendingPlanService
     public function __construct(
         protected ExpenseClassifier $classifier,
         protected CategorySuggester $suggester,
+        protected GoalPlanService $goals,
+        protected IncomeForecast $forecast,
     ) {}
 
     /** @return array<string, mixed> */
@@ -28,10 +30,19 @@ class SpendingPlanService
         $dayOfMonth = (int) $today->day;
         $daysLeft = max(1, $daysInMonth - $dayOfMonth + 1); // vrátane dneška
 
-        // Mesačný príjem: ručne nastavený, inak odhad z histórie
-        $incomeIsEstimate = $user->monthly_income === null;
-        $income = $incomeIsEstimate ? $this->estimatedMonthlyIncome($user) : (float) $user->monthly_income;
-        $savings = (float) ($user->savings_goal ?? 0);
+        // Mesačný príjem: zadaný vo Výhľade práve na tento mesiac, inak ručne
+        // nastavený, inak rovnaký odhad ako vo Výhľade — čo už prišlo a čo ešte
+        // má prísť podľa toho istého mesiaca pred rokom
+        $own = $this->forecast->ownMonths($user)[$today->format('Y-m')] ?? null;
+        $forecast = $this->forecast->forUser($user, 0);
+        $month = $forecast['months'][0];
+        $guess = $own === null && $user->monthly_income === null;
+        $incomeIsEstimate = $guess && ($month['rest'] > 0 || $month['received'] <= 0);
+        $income = $own ?? ($guess ? $month['expected'] : (float) $user->monthly_income);
+        // Na ciele ide podiel z príjmu; ručne nastavené sporenie ich v sebe už má,
+        // preto platí väčšie z oboch, nie súčet
+        $goals = $this->goals->shareOf($this->goals->forUser($user), $income);
+        $savings = max((float) ($user->savings_goal ?? 0), $goals);
         $fixed = $this->monthlyFixed($user);
 
         // Voľné na míňanie tento mesiac
@@ -61,11 +72,13 @@ class SpendingPlanService
         $projectedLeftover = $disposable - $projectedSpend;
 
         return [
-            'configured' => $income > 0,
+            // mesiac bez príjmu je pri kolísavom zárobku normálny, plán platí aj vtedy
+            'configured' => $income > 0 || ($guess && $forecast['average'] > 0),
             'incomeIsEstimate' => $incomeIsEstimate,
             'income' => round($income, 2),
             'fixed' => round($fixed, 2),
             'savings' => round($savings, 2),
+            'goals' => $goals,
             'disposable' => round($disposable, 2),
             'spent' => round($spent, 2),
             'eventSpent' => round($eventSpent, 2),
@@ -78,7 +91,7 @@ class SpendingPlanService
             'dayOfMonth' => $dayOfMonth,
             'daysLeft' => $daysLeft,
             'monthLabel' => __('gros.months')[(int) $today->month].' '.$today->year,
-            'estimateSuggestion' => round($this->estimatedMonthlyIncome($user), 2),
+            'estimateSuggestion' => $month['expected'],
         ];
     }
 
@@ -91,7 +104,7 @@ class SpendingPlanService
      * @param  Collection<int, Transaction>  $rows
      * @return list<int>
      */
-    protected function subscriptionsPaidByHand(User $user, Collection $rows, CarbonImmutable $from, CarbonImmutable $to): array
+    public function subscriptionsPaidByHand(User $user, Collection $rows, CarbonImmutable $from, CarbonImmutable $to): array
     {
         $posted = $user->transactions()->where('source', 'subscription')
             ->whereDate('date', '>=', $from->toDateString())->whereDate('date', '<=', $to->toDateString())
@@ -123,31 +136,5 @@ class SpendingPlanService
         $loans = (float) $user->loans()->where('kind', 'owe')->where('balance', '>', 0)->sum('payment');
 
         return (float) $subs + $loans;
-    }
-
-    /**
-     * Odhad mesačného príjmu = priemer za posledné 3 ukončené mesiace, v ktorých
-     * bol nejaký pohyb. Mesiac bez príjmu sa ráta ako nula — pri nepravidelnom
-     * zárobku je súčasťou priemeru. Pôžičky a iné presuny nie sú príjem.
-     */
-    protected function estimatedMonthlyIncome(User $user): float
-    {
-        $today = CarbonImmutable::today();
-        $sum = 0.0;
-        $counted = 0;
-
-        for ($i = 1; $i <= 3; $i++) {
-            $m = $today->subMonthsNoOverflow($i);
-            $inMonth = fn ($q) => $q->whereDate('date', '>=', $m->startOfMonth()->toDateString())->whereDate('date', '<=', $m->endOfMonth()->toDateString());
-            if (! $inMonth($user->transactions()->analyzed())->exists()) {
-                continue; // mesiac bez záznamov = ešte sa neevidovalo, nie nulový príjem
-            }
-            $sum += (float) $inMonth($this->classifier->excludeSavings($user->transactions()->analyzed(), $user))
-                ->where('type', 'income')
-                ->sum('amount');
-            $counted++;
-        }
-
-        return $counted > 0 ? $sum / $counted : 0.0;
     }
 }

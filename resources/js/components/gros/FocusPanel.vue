@@ -5,6 +5,7 @@ import ProgressBar from '@/components/gros/ProgressBar.vue';
 import ResolutionList from '@/components/gros/ResolutionList.vue';
 import type { FocusData } from '@/composables/useFocusPanel';
 import { useGros } from '@/composables/useGros';
+import { goalAdvice, goalPct } from '@/lib/goals';
 import { Link } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -25,9 +26,6 @@ function budgetColor(b: Budget): string {
     if (b.spent > b.limit) return 'var(--g-bad-fill)';
     if (b.projected > b.limit) return 'var(--g-warn-fill)';
     return 'var(--g-good-fill)';
-}
-function goalPct(g: Goal): number {
-    return g.target_amount > 0 ? Math.min(100, (g.saved_amount / g.target_amount) * 100) : 0;
 }
 
 const plan = computed(() => props.data.plan);
@@ -123,7 +121,10 @@ function openGoal(g: Goal | null) {
         <section class="fp-card">
             <div class="fp-head">
                 <span class="font-display">Sporiace ciele</span>
-                <button type="button" class="fp-link" style="color: var(--g-accent)" @click="openGoal(null)">+ Pridať</button>
+                <span style="display: flex; gap: 12px">
+                    <button type="button" class="fp-link" style="color: var(--g-accent)" @click="openGoal(null)">+ Pridať</button>
+                    <Link v-if="data.goals.length" href="/outlook" class="fp-link">Výhľad →</Link>
+                </span>
             </div>
             <div v-if="data.goals.length" style="display: flex; flex-direction: column; gap: 11px; margin-top: 12px">
                 <button v-for="g in data.goals" :key="g.id" type="button" style="display: block; width: 100%; text-align: left" @click="openGoal(g)">
@@ -136,8 +137,8 @@ function openGoal(g: Goal | null) {
                     </div>
                     <ProgressBar :pct="goalPct(g)" :color="g.color" :height="6" />
                     <div style="font-size: 11px; font-weight: 500; color: var(--g-ink-3); margin-top: 4px">
-                        {{ eur(g.saved_amount) }} z {{ eur(g.target_amount)
-                        }}<template v-if="g.deadline"> · do {{ formatDate(g.deadline) }}</template>
+                        {{ eur(g.saved_amount) }} z {{ eur(g.target_amount) }}<template v-if="g.deadline"> · do {{ formatDate(g.deadline) }}</template
+                        ><template v-if="g.deadline && goalAdvice(g)"> · {{ goalAdvice(g) }}</template>
                     </div>
                 </button>
             </div>

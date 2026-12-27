@@ -14,6 +14,7 @@ class FocusPanel
         protected SpendingPlanService $plan,
         protected FinanceService $finance,
         protected WrappedService $wrapped,
+        protected GoalPlanService $goalPlan,
     ) {}
 
     /** @return array<string, mixed>|null */
@@ -39,14 +40,7 @@ class FocusPanel
         $year = now()->year;
         $resolutions = $this->wrapped->resolutionProgress($user, $year);
 
-        $goals = $user->goals()->orderBy('created_at')->get()->map(fn ($g) => [
-            'id' => $g->id,
-            'name' => $g->name,
-            'target_amount' => (float) $g->target_amount,
-            'saved_amount' => (float) $g->saved_amount,
-            'color' => $g->color,
-            'deadline' => $g->deadline?->toDateString(),
-        ])->all();
+        $goals = $this->goalPlan->forUser($user);
 
         if (! $plan['configured'] && ! $budgets && ! $resolutions && ! $goals) {
             return null;

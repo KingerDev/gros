@@ -46,6 +46,26 @@ class ExpenseClassifier
     }
 
     /**
+     * Id skupiny výdavkov podľa názvu (slovenského aj z anglického seedu)
+     * a všetkých jej podkategórií, napr. „Vozidlo" alebo „Bývanie".
+     *
+     * @param  list<string>  $names  malými písmenami
+     * @return list<int>
+     */
+    public function groupIds(User $user, array $names): array
+    {
+        $categories = $user->categories()->where('type', 'expense')->get(['id', 'name', 'parent_id']);
+        $groups = $categories->filter(fn ($c) => in_array(mb_strtolower($c->name), $names, true))->pluck('id');
+
+        return $categories
+            ->filter(fn ($c) => $groups->contains($c->id) || $groups->contains($c->parent_id))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+    }
+
+    /**
      * Id kategórií, pri ktorých sa doklad nečaká — presuny do portfólia
      * a kategórie, ktoré si tak používateľ označil (lízing, nájom…).
      * Podkategórie dedia príznak zo skupiny.

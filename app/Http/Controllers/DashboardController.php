@@ -7,6 +7,7 @@ use App\Services\AnalyticsService;
 use App\Services\AttentionService;
 use App\Services\EmergencyFundService;
 use App\Services\FinanceService;
+use App\Services\GoalPlanService;
 use App\Services\NetWorthService;
 use App\Services\SpendingPlanService;
 use App\Services\WrappedService;
@@ -27,6 +28,7 @@ class DashboardController extends Controller
         AttentionService $attention,
         EmergencyFundService $fund,
         WrappedService $wrapped,
+        GoalPlanService $goals,
     ): Response {
         $user = $request->user();
         $period = Period::fromRequest($request)->settled();
@@ -88,14 +90,7 @@ class DashboardController extends Controller
             'portfolio' => $portfolio,
             'upcoming' => $finance->upcomingPayments($user, 30),
             'budgets' => $budgets,
-            'goals' => $user->goals()->orderBy('created_at')->get()->map(fn ($g) => [
-                'id' => $g->id,
-                'name' => $g->name,
-                'target_amount' => (float) $g->target_amount,
-                'saved_amount' => (float) $g->saved_amount,
-                'color' => $g->color,
-                'deadline' => $g->deadline?->toDateString(),
-            ]),
+            'goals' => $goals->forUser($user),
             'loanOwed' => $loanOwed,
             'plan' => $plan->current($user),
             // ročné ciele z Wrapped na tento rok

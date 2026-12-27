@@ -6,6 +6,7 @@ use App\Models\Loan;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\AnalyticsService;
+use App\Services\CarCostService;
 use App\Services\EmergencyFundService;
 use App\Services\EventService;
 use App\Services\ExpenseClassifier;
@@ -13,6 +14,7 @@ use App\Services\FinanceService;
 use App\Services\FinancialProfileService;
 use App\Services\LoanPlanService;
 use App\Services\NetWorthService;
+use App\Services\OutlookService;
 use App\Services\PortfolioAnalyticsService;
 use App\Services\Receipts\ItemCategories;
 use App\Services\Receipts\ReceiptItemAnalytics;
@@ -20,6 +22,7 @@ use App\Services\RetirementService;
 use App\Services\SpendingPlanService;
 use App\Support\DefaultCategories;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 
@@ -116,7 +119,9 @@ class AssistantData
         'loans' => 'úvery a pôžičky: zostatok, splátka, úrok, plán splácania',
         'budgets' => 'rozpočty kategórií a ich čerpanie',
         'recurring' => 'predplatné a najbližšie platby',
-        'goals' => 'ciele sporenia',
+        'goals' => 'ciele sporenia: koľko chýba, aké percento z príjmu odkladať a či to do termínu vyjde',
+        'outlook' => 'výhľad účtov na 6 mesiacov: očakávaný príjem po mesiacoch, platby, najnižší zostatok',
+        'car' => 'koľko mesačne naozaj stojí auto: úrok, strata hodnoty, prevádzka',
         'reserve' => 'núdzová rezerva: koľko treba, koľko je, nevyhnutné výdavky',
         'retirement' => 'projekcia dôchodku a finančnej nezávislosti',
         'profile' => 'miera úspor a finančný profil',
@@ -174,7 +179,10 @@ class AssistantData
                 'subscriptions' => $user->subscriptions()->orderBy('name')->get(['name', 'amount', 'cycle', 'next_payment']),
                 'upcoming_payments_60_days' => app(FinanceService::class)->upcomingPayments($user, 60),
             ],
-            'goals' => ['goals' => $user->goals()->orderBy('name')->get(['name', 'target_amount', 'saved_amount', 'deadline'])],
+            'goals' => ['goals' => app(OutlookService::class)->forUser($user)['goals']],
+            // denné toky sú pre graf, modelu stačí súhrn
+            'outlook' => Arr::except(app(OutlookService::class)->forUser($user), ['flows', 'goal_line', 'goals']),
+            'car' => app(CarCostService::class)->forUser($user),
             'reserve' => app(EmergencyFundService::class)->forUser($user),
             'retirement' => app(RetirementService::class)->project($user, (float) app(FinanceService::class)->portfolio($user)['value']),
             'profile' => app(FinancialProfileService::class)->forUser($user),

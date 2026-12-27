@@ -92,13 +92,15 @@ function savePlan() {
                                 v-model="planForm.monthly_income"
                                 type="text"
                                 inputmode="decimal"
-                                placeholder="odhad z histórie"
+                                placeholder="odhad po mesiacoch"
                                 class="gros-amount"
                             />
                             <span>€</span>
                         </span>
                         <span class="g-note" :class="{ 'g-bad': planForm.errors.monthly_income }">
-                            {{ planForm.errors.monthly_income ?? `Prázdne znamená odhad z histórie, teraz ${eur(plan.estimate)}.` }}
+                            {{
+                                planForm.errors.monthly_income ?? `Prázdne znamená odhad pre každý mesiac zvlášť, tento mesiac ${eur(plan.estimate)}.`
+                            }}
                         </span>
                     </label>
                     <label>

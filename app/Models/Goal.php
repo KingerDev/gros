@@ -7,11 +7,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Goal extends Model
 {
-    protected $fillable = ['user_id', 'name', 'target_amount', 'saved_amount', 'color', 'deadline'];
+    protected $fillable = ['user_id', 'name', 'target_amount', 'saved_amount', 'deposits', 'color', 'deadline'];
 
     protected $casts = [
         'target_amount' => 'decimal:2',
         'saved_amount' => 'decimal:2',
+        'deposits' => 'array',
         'deadline' => 'date',
     ];
 

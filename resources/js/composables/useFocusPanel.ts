@@ -1,3 +1,4 @@
+import type { GoalPlan } from '@/lib/goals';
 import type { WrappedResolution } from '@/lib/wrapped';
 import { usePage } from '@inertiajs/vue3';
 import { useMediaQuery } from '@vueuse/core';
@@ -25,7 +26,7 @@ export interface FocusData {
         projected: number;
     }[];
     resolutions: { year: number; items: WrappedResolution[] } | null;
-    goals: { id: number; name: string; target_amount: number; saved_amount: number; color: string; deadline: string | null }[];
+    goals: GoalPlan[];
     alerts: number;
 }
 

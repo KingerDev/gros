@@ -3,6 +3,7 @@
 import {
     ArrowRightLeft,
     CalendarClock,
+    Car,
     ChartColumnBig,
     Gift,
     KeyRound,
@@ -17,6 +18,7 @@ import {
     ShieldCheck,
     Sparkles,
     Tags,
+    Telescope,
     TrendingUp,
     UserRound,
     Wallet,
@@ -59,6 +61,7 @@ export const AREAS: NavArea[] = [
             { label: 'Účty', href: '/accounts', icon: Wallet, words: 'zostatok banka hotovost' },
             { label: 'Položky', href: '/items', icon: ReceiptText, words: 'blocky doklady nakup faktura' },
             { label: 'Udalosti', href: '/events', icon: Plane, words: 'dovolenka vylet svadba' },
+            { label: 'Auto', href: '/car', icon: Car, words: 'vozidlo palivo lizing poistka servis naklady' },
         ],
     },
     {
@@ -66,6 +69,7 @@ export const AREAS: NavArea[] = [
         label: 'Plán',
         icon: PieChart,
         items: [
+            { label: 'Výhľad', href: '/outlook', icon: Telescope, words: 'ciele sporenie prijem buducnost zostatok dovolit skola' },
             { label: 'Rozpočty', href: '/budgets', icon: PieChart, words: 'limit kategorie' },
             { label: 'Predplatné', href: '/subscriptions', icon: CalendarClock, words: 'netflix spotify opakovane platby' },
             { label: 'Úvery', href: '/loans', icon: Landmark, words: 'dlh splatka hypoteka lizing pozicka' },

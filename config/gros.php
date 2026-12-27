@@ -39,6 +39,12 @@ return [
         'url' => 'https://www.podnikajte.sk/zamestnanci-a-hr/priemerna-mesacna-mzda-2025-vyska-dosledky',
     ],
 
+    // Východisko pre bývanie po škole, kým si používateľ nezadá vlastné
+    'average_rent' => [
+        'amount' => 736,
+        'source' => 'priemerná ponuková cena nájmu bytu na Slovensku (Deloitte Rent Index, Q1 2026)',
+    ],
+
     // Default strom kategórií pre nového používateľa.
     // Skupina (parent) → podkategórie (children). Skupiny slúžia ako hlavičky,
     // transakcia sa priraďuje k podkategórii (listu). Podkategórie dedia farbu

@@ -10,12 +10,14 @@ use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\BudgetController;
+use App\Http\Controllers\CarController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\GoalController;
 use App\Http\Controllers\InvestmentController;
 use App\Http\Controllers\LoanController;
+use App\Http\Controllers\OutlookController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReserveController;
@@ -88,6 +90,14 @@ Route::get('retirement', [RetirementController::class, 'index'])->name('retireme
 Route::get('retirement/simulate', [RetirementController::class, 'simulate'])->name('retirement.simulate');
 Route::post('retirement', [RetirementController::class, 'store'])->name('retirement.store');
 
+// Výhľad účtov, ciele a mesiac po škole
+Route::get('outlook', [OutlookController::class, 'index'])->name('outlook.index');
+Route::post('outlook/income', [OutlookController::class, 'income'])->name('outlook.income');
+Route::post('outlook/after', [OutlookController::class, 'after'])->name('outlook.after');
+
+// Koľko stojí auto
+Route::get('car', CarController::class)->name('car');
+
 // Predplatné
 Route::get('subscriptions', [SubscriptionController::class, 'index'])->name('subscriptions.index');
 Route::post('subscriptions', [SubscriptionController::class, 'store'])->name('subscriptions.store');
@@ -102,6 +112,7 @@ Route::delete('loans/{loan}', [LoanController::class, 'destroy'])->name('loans.d
 
 // Sporiace ciele
 Route::post('goals', [GoalController::class, 'store'])->name('goals.store');
+Route::post('goals/deposit', [GoalController::class, 'deposit'])->name('goals.deposit');
 Route::put('goals/{goal}', [GoalController::class, 'update'])->name('goals.update');
 Route::delete('goals/{goal}', [GoalController::class, 'destroy'])->name('goals.destroy');
 
