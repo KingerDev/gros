@@ -71,6 +71,19 @@ class Transaction extends Model
         return $query->whereNull('transactions.event_id');
     }
 
+    /** Všetko, čo potrebuje riadok zoznamu aj okná, ktoré sa z neho otvárajú (doklad, vrátenia). */
+    public function scopeForList(Builder $query): Builder
+    {
+        return $query->with([
+            'account:id,name,color', 'toAccount:id,name,color', 'receipt.items',
+            'refunds:id,refund_for_id,amount,date,note,account_id',
+            // dobropis priložený k vráteniu
+            'refunds.receipt',
+            // pri vrátení: ku ktorému nákupu patrí (nemusí byť v zozname)
+            'refundFor:id,note,split_note,category_id,date,amount',
+        ]);
+    }
+
     /**
      * SQL súčet čistých súm, napr.:
      *   ->selectRaw('category_id, '.Transaction::netSum('amount'))

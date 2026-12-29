@@ -331,8 +331,9 @@ function submit(andAnother = false) {
         };
     }).submit(editing.value ? 'put' : 'post', editing.value ? `/transactions/${props.transaction!.id}` : '/transactions', {
         preserveScroll: true,
-        // pri chybe musí okno ostať otvorené aj s tým, čo je v ňom napísané
-        preserveState: andAnother ? true : 'errors',
+        // pri chybe musí okno ostať otvorené aj s tým, čo je v ňom napísané;
+        // po úprave ostáva zoznam pod ním tak, ako bol (hľadanie, filter, miesto)
+        preserveState: andAnother || editing.value ? true : 'errors',
         onSuccess: () => {
             // doklad je už pripojený k uloženej transakcii — nezahadzovať
             receipt.value = null;

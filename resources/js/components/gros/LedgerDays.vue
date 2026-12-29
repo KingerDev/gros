@@ -5,13 +5,19 @@ import { dayName } from '@/lib/days';
 import { useInfiniteScroll } from '@vueuse/core';
 import { computed, ref, watch } from 'vue';
 
-const props = defineProps<{ items: T[]; total?: (list: T[]) => string | null }>();
+const props = defineProps<{
+    items: T[];
+    total?: (list: T[]) => string | null;
+    /** Čo zoznam ukazuje (obdobie, filter). */
+    scope?: string;
+}>();
 defineSlots<{ default(p: { item: T }): unknown }>();
 
 const PAGE = 120;
 const limit = ref(PAGE);
+// len pri inom výbere; po úprave riadku ostáva zoznam rozbalený, nech stránka neodskočí
 watch(
-    () => props.items,
+    () => props.scope,
     () => (limit.value = PAGE),
 );
 useInfiniteScroll(typeof window === 'undefined' ? null : window, () => void (limit.value += PAGE), {

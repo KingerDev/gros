@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Account;
 use App\Models\Receipt;
 use App\Services\AccountHistoryService;
+use App\Services\ExpenseClassifier;
+use App\Services\Receipts\ItemCategories;
 use App\Services\SplitService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,14 +28,14 @@ class AccountController extends Controller
         ]);
     }
 
-    public function show(Request $request, Account $account, SplitService $splits): Response
+    public function show(Request $request, Account $account, SplitService $splits, ExpenseClassifier $classifier, ItemCategories $itemCategories): Response
     {
         abort_unless($account->user_id === $request->user()->id, 403);
 
         // Transakcie účtu + prevody, ktoré na účet prichádzajú (to_account_id)
         $txns = $request->user()->transactions()
             ->where(fn ($q) => $q->where('account_id', $account->id)->orWhere('to_account_id', $account->id))
-            ->with(['account:id,name,color', 'toAccount:id,name,color', 'refundFor:id,note,split_note,category_id,date,amount', 'receipt:id,transaction_id,file_path,status'])
+            ->forList()
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->get();
@@ -54,6 +56,10 @@ class AccountController extends Controller
             'net' => $income - $expense,
             'transfersIn' => $transfersIn,
             'transfersOut' => $transfersOut,
+            // okná akcií nad riadkom (doklad, rozdelenie) sú tie isté ako v Transakciách
+            'receiptlessCategoryIds' => $classifier->receiptlessCategoryIds($request->user()),
+            'itemCategories' => $itemCategories->labels($request->user()->id),
+            'itemCategoryGroups' => $itemCategories->groups($request->user()->id),
         ]);
     }
 

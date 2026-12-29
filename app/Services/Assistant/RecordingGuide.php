@@ -15,7 +15,7 @@ class RecordingGuide
     public const BASICS = <<<'TEXT'
         Výdavok je to, čo ho naozaj stálo, príjem to, o čo naozaj zbohatol. Peniaze, ktoré len zmenili miesto (prevod, pôžička, vklad do portfólia) alebo ním len prešli (niekto mu ich vrátil), nesmú vyzerať ako zárobok ani ako spotreba.
         Každý výdavok, príjem aj prevod mení zostatok účtu, aj keď je vylúčený z analýzy. Zapisuje sa dátum, keď sa peniaze na účte pohli.
-        Nová transakcia: Transakcie → Pridať transakciu, hore sa volí Výdavok, Príjem alebo Prevod. Zapísanú transakciu upraví kliknutím na ňu.
+        Nová transakcia: Transakcie → Pridať transakciu, hore sa volí Výdavok, Príjem alebo Prevod. Zapísanú transakciu upraví kliknutím na ňu. Ikony pri riadku, o ktorých sa píše v Transakciách, sú aj v detaile účtu (Účty → klik na účet).
         Čo aplikácia zapisuje sama (predplatné a splátky s vybraným účtom), nezapisuje aj ručne, inak to bude dvakrát.
         Poradie, v akom vyberať riešenie: najprv Vrátenie peňazí, Prevod alebo Úvery, ak na situáciu sedia. Vylúčiť z analýzy až vtedy, keď nesedí nič z toho.
         TEXT;

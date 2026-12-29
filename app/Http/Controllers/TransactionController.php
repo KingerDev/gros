@@ -33,15 +33,7 @@ class TransactionController extends Controller
 
         // Obdobie riešime na serveri (je zdieľané s prehľadom aj analýzami),
         // filter typu a CSV export si nad načítaným zoznamom robí frontend.
-        $transactions = $period->apply(
-            $user->transactions()
-                ->with(['account:id,name,color', 'toAccount:id,name,color', 'refunds:id,refund_for_id,amount,date,note,account_id', 'receipt.items',
-                    // dobropis priložený k vráteniu
-                    'refunds.receipt',
-                    // pri vrátení: ku ktorému nákupu patrí (môže byť mimo zobrazeného obdobia)
-                    'refundFor:id,note,split_note,category_id,date,amount',
-                ])
-        )
+        $transactions = $period->apply($user->transactions()->forList())
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->get();

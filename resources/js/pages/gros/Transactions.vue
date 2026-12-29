@@ -1,77 +1,17 @@
 <script setup lang="ts">
 import AddButton from '@/components/gros/AddButton.vue';
-import ConfirmDelete from '@/components/gros/ConfirmDelete.vue';
-import ExclusionModal from '@/components/gros/ExclusionModal.vue';
-import LedgerDays from '@/components/gros/LedgerDays.vue';
 import MonthlyBars from '@/components/gros/MonthlyBars.vue';
 import PeriodSelector from '@/components/gros/PeriodSelector.vue';
-import ReceiptModal from '@/components/gros/ReceiptModal.vue';
-import RefundModal from '@/components/gros/RefundModal.vue';
-import SplitParts from '@/components/gros/SplitParts.vue';
-import TransactionModal from '@/components/gros/TransactionModal.vue';
-import TxnTags from '@/components/gros/TxnTags.vue';
+import TxnLedger from '@/components/gros/TxnLedger.vue';
 import { useGros } from '@/composables/useGros';
 import GrosLayout from '@/layouts/GrosLayout.vue';
 import { dayName, daysBetween, parseDay, today as todayIso } from '@/lib/days';
 import { isoDate } from '@/lib/quickEntry';
-import type { ReturnableItem } from '@/lib/returnSuggestion';
 import type { TxnPart } from '@/lib/split';
+import { net, pieces, selectable, transferPath, type Txn } from '@/lib/txn';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { ArrowLeftRight, Check, Download, Ellipsis, Eye, EyeOff, ListChecks, ReceiptText, RotateCcw, Search, Split, X } from 'lucide-vue-next';
+import { Download, ListChecks, Search, X } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
-
-interface AccountRef {
-    id: number;
-    name: string;
-    color: string;
-}
-interface RefundRow {
-    id: number;
-    amount: number | string;
-    date: string;
-    note: string | null;
-    account_id: number;
-    receipt?: { id: number; is_image: boolean } | null;
-}
-interface Txn {
-    id: number;
-    type: string;
-    category_id: number | null;
-    event_id: number | null;
-    amount: number | string;
-    account_id: number;
-    to_account_id: number | null;
-    date: string;
-    note: string | null;
-    excluded_from_analytics: boolean;
-    exclusion_reason: string | null;
-    source: string | null;
-    refund_for_id: number | null;
-    /** Nákup, ku ktorému toto vrátenie patrí (len pri vráteniach). */
-    refund_for?: {
-        id: number;
-        note: string | null;
-        split_note: string | null;
-        category_id: number | null;
-        date: string;
-        amount: number | string;
-    } | null;
-    /** Rozdelená platba: riadok je celá objednávka, tu sú jej časti. */
-    parts?: TxnPart[];
-    refunded_amount: number | string;
-    net_amount: number;
-    refunds?: RefundRow[];
-    // bloček s položkami nákupu (detail typov je v ReceiptModal)
-    // (pri vrátení je to dobropis: status 'attached', bez položiek)
-    receipt?: {
-        id: number;
-        status: 'ok' | 'mismatch' | 'failed' | 'attached';
-        is_image: boolean;
-        items: (ReturnableItem & { raw_name: string })[];
-    } | null;
-    account: AccountRef | null;
-    to_account: AccountRef | null;
-}
 
 const props = defineProps<{
     transactions: Txn[];
@@ -84,20 +24,13 @@ const props = defineProps<{
     itemCategoryGroups: { label: string; options: { key: string; label: string }[] }[];
 }>();
 
-const { eur, eurS, categoryById, catName, catColor, catGlyph, formatDate, events, eventById, inkOf, tintOf } = useGros();
+const { eur, eurS, categoryById, catName, formatDate, events, eventById } = useGros();
 
 const filter = ref<'all' | 'income' | 'expense' | 'transfer'>('all');
 // hľadanie z príkazového poľa (⌘K) príde v adrese
 const query = ref(new URLSearchParams(window.location.search).get('q') ?? '');
 
-function transferPath(t: Txn): string {
-    return `${t.account?.name ?? '—'} → ${t.to_account?.name ?? '—'}`;
-}
-
-const showModal = ref(false);
-const editTxn = ref<Txn | null>(null);
-/** Na mobile sa akcie riadku rozbalia pod ním. */
-const openRow = ref<number | null>(null);
+const ledger = ref<InstanceType<typeof TxnLedger> | null>(null);
 
 // ── Vyhľadávanie ────────────────────────────────────────────────────────
 /** Bez diakritiky a malými — „restauracia" nájde „Reštaurácia". */
@@ -112,9 +45,6 @@ function typeLabel(t: Txn): string {
     if (t.refund_for_id) return 'vrátenie refundácia';
     return t.type === 'income' ? 'príjem' : t.type === 'transfer' ? 'prevod' : 'výdavok';
 }
-
-/** Časti rozdelenej platby, inak transakcia sama — každá má svoju kategóriu a sumu. */
-const pieces = (t: Txn) => t.parts ?? [t];
 
 /** Všetko, v čom sa dá transakciu nájsť, zlepené do jedného reťazca. */
 function haystack(t: Txn): string {
@@ -315,11 +245,6 @@ function searchEverywhere() {
     router.get('/transactions', { period: 'all' }, { preserveScroll: true, preserveState: true, replace: true });
 }
 
-/** Suma po odrátaní vrátení — to, čo transakcia reálne stála. */
-function net(t: Txn): number {
-    return Number(t.net_amount ?? Number(t.amount) - Number(t.refunded_amount ?? 0));
-}
-
 // Súčty ignorujú vylúčené transakcie aj vrátenia — rovnako ako analýzy a rozpočty
 const counted = computed(() => filtered.value.filter((t) => !t.excluded_from_analytics && !t.refund_for_id));
 
@@ -327,23 +252,14 @@ const counted = computed(() => filtered.value.filter((t) => !t.excluded_from_ana
 const savingsIds = computed(() => new Set(props.savingsCategoryIds));
 const isSavings = (t: { category_id: number | null }) => t.category_id !== null && savingsIds.value.has(t.category_id);
 
-/** Doklad sa nečaká (investície, lízing…) — ikona bločku sa ukáže, len keď doklad naozaj je. */
-const receiptlessIds = computed(() => new Set(props.receiptlessCategoryIds));
-const wantsReceipt = (t: Txn) => !!t.receipt || t.category_id === null || !receiptlessIds.value.has(t.category_id);
-
 const excludedCount = computed(() => filtered.value.filter((t) => t.excluded_from_analytics).length);
 
 const refundedSum = computed(() => counted.value.reduce((s, t) => s + Number(t.refunded_amount ?? 0), 0));
-
-const excludeTxn = ref<Txn | null>(null);
 
 // ── Hromadný výber → priradenie k udalosti ─────────────────────────────
 const selecting = ref(false);
 const selected = ref(new Set<number>());
 const bulkEventId = ref<number | null>(null);
-
-/** Do udalosti sa dá dať len výdavok (vrátenie ide so svojím nákupom). */
-const selectable = (t: Txn) => t.type === 'expense' && !t.refund_for_id;
 
 function toggleSelecting() {
     selecting.value = !selecting.value;
@@ -381,70 +297,6 @@ function applyEvent(eventId: number | null) {
     );
 }
 
-// ── Vrátenie peňazí: nemá vlastnú kategóriu, patrí k svojmu nákupu ───────
-/** Kategória na ikonu — vrátenie si ju požičia od nákupu, ku ktorému patrí. */
-function iconCategory(t: Txn): number | null {
-    return t.refund_for_id ? (t.refund_for?.category_id ?? null) : t.category_id;
-}
-/** Názov nákupu, ku ktorému vrátenie patrí. */
-function purchaseName(t: Txn): string {
-    if (!t.refund_for) return 'nákup';
-    const { note, split_note, category_id } = t.refund_for;
-    return [note, split_note].filter(Boolean).join(' · ') || catName(category_id);
-}
-function rowTitle(t: Txn): string {
-    if (t.refund_for_id) return t.note || `Vrátenie: ${purchaseName(t)}`;
-    return t.note || catName(t.category_id);
-}
-
-/**
- * Ukáže nákup, ku ktorému vrátenie patrí: ak je v zozname, otvorí jeho okno
- * vrátení (nákup, čo sa vrátilo, čo reálne stál), inak prejde na jeho mesiac.
- */
-function showPurchase(t: Txn) {
-    const purchase = t.refund_for;
-    if (!purchase) return;
-    const row = props.transactions.find((x) => pieces(x).some((p) => p.id === purchase.id));
-    if (row) {
-        openRefund(row, row.parts ? purchase.id : null);
-    } else {
-        router.get('/transactions', { period: 'month', ref: purchase.date.slice(0, 7) }, { preserveScroll: true });
-    }
-}
-
-function onRowClick(t: Txn) {
-    if (selecting.value) toggleSelected(t);
-    else editRow(t);
-}
-
-// Držíme id, nie objekt — po rozpárovaní vrátenia sa modal prekreslí z čerstvých props
-const refundTxnId = ref<number | null>(null);
-/** Pri rozdelenej platbe: ktorej časti sa vrátenie týka. */
-const refundPartId = ref<number | null>(null);
-function openRefund(t: Txn, partId: number | null = null) {
-    refundTxnId.value = t.id;
-    refundPartId.value = partId;
-}
-// cez id, nie objekt — po nahratí bločku sa modal prekreslí s čerstvými dátami
-const receiptTxnId = ref<number | null>(null);
-const receiptTxn = computed(() => props.transactions.find((t) => t.id === receiptTxnId.value) ?? null);
-const refundTxn = computed(() => props.transactions.find((t) => t.id === refundTxnId.value) ?? null);
-
-/** Z okna vrátení na doklad toho istého nákupu — ručné označenie vrátených položiek. */
-function openReceiptFromRefund() {
-    receiptTxnId.value = refundTxnId.value;
-    refundTxnId.value = null;
-}
-
-/** Zaškrtnutie „vylúčiť" otvorí okienko s dôvodom; odškrtnutie vráti transakciu do analýzy hneď. */
-function toggleExclusion(t: Txn) {
-    if (t.excluded_from_analytics) {
-        router.patch(`/transactions/${t.id}/exclusion`, { excluded_from_analytics: false }, { preserveScroll: true });
-    } else {
-        excludeTxn.value = t;
-    }
-}
-
 const FILTERS = [
     { key: 'all', label: 'Všetko' },
     { key: 'expense', label: 'Výdavky' },
@@ -452,27 +304,6 @@ const FILTERS = [
     { key: 'transfer', label: 'Prevody' },
 ] as const;
 const plural = (n: number) => (n === 1 ? 'transakcia' : n > 1 && n < 5 ? 'transakcie' : 'transakcií');
-const splitOnOpen = ref(false);
-function openNew() {
-    editTxn.value = null;
-    splitOnOpen.value = false;
-    showModal.value = true;
-}
-function editRow(t: Txn, split = false) {
-    editTxn.value = t;
-    splitOnOpen.value = split;
-    showModal.value = true;
-}
-/** Rozdeliť na kategórie sa dá len výdavok, ktorý nezapísala appka sama. */
-const splittable = (t: Txn) => t.type === 'expense' && !t.refund_for_id && !t.source;
-function splitFromReceipt(t: Txn) {
-    receiptTxnId.value = null;
-    editRow(t, true);
-}
-function del(t: Txn) {
-    router.delete(`/transactions/${t.id}`, { preserveScroll: true });
-}
-
 function csvEsc(v: string): string {
     const s = String(v ?? '');
     return /[",;\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -522,7 +353,7 @@ function exportCsv() {
     <Head title="Transakcie" />
     <GrosLayout title="Transakcie" subtitle="Čo sa dialo s peniazmi, deň po dni">
         <template #action>
-            <AddButton label="Pridať transakciu" @click="openNew" />
+            <AddButton label="Pridať transakciu" @click="ledger?.openNew()" />
         </template>
 
         <div class="g-page gros-rise">
@@ -641,147 +472,20 @@ function exportCsv() {
                 <Link v-else href="/events" class="g-btn primary">Najprv vytvor udalosť</Link>
             </div>
 
-            <LedgerDays v-slot="{ item: t }" :items="shown" :total="daySum">
-                <div
-                    class="g-row click"
-                    :class="{ faded: t.excluded_from_analytics || (selecting && !selectable(t)), picked: selected.has(t.id), open: openRow === t.id }"
-                    tabindex="0"
-                    role="button"
-                    :aria-label="`${t.type === 'transfer' ? t.note || 'Prevod' : rowTitle(t)}, ${eur(net(t))}, upraviť`"
-                    @click="onRowClick(t)"
-                    @keydown.enter.self="onRowClick(t)"
-                >
-                    <span
-                        v-if="selecting"
-                        class="check"
-                        :class="{ on: selected.has(t.id) }"
-                        :style="{ visibility: selectable(t) ? 'visible' : 'hidden' }"
-                    >
-                        <Check v-if="selected.has(t.id)" :size="14" :stroke-width="3.2" />
-                    </span>
-
-                    <span v-if="t.parts" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
-                        <Split :size="18" :stroke-width="2.1" />
-                    </span>
-                    <span v-else-if="t.type === 'transfer'" class="g-avatar" style="background: var(--g-track); color: var(--g-ink-2)">
-                        <ArrowLeftRight :size="18" :stroke-width="2.1" />
-                    </span>
-                    <span
-                        v-else
-                        class="g-avatar"
-                        :style="{ background: tintOf(catColor(iconCategory(t))), color: inkOf(catColor(iconCategory(t))) }"
-                        >{{ catGlyph(iconCategory(t)) }}</span
-                    >
-
-                    <div class="grow">
-                        <div class="title">
-                            <span class="name">{{ t.type === 'transfer' ? t.note || 'Prevod' : rowTitle(t) }}</span>
-                            <TxnTags
-                                v-if="t.type !== 'transfer'"
-                                :event-id="t.event_id"
-                                :source="t.source"
-                                :excluded="t.excluded_from_analytics"
-                                :reason="t.exclusion_reason"
-                                :is-refund="!!t.refund_for_id"
-                                :refunded-amount="Number(t.refunded_amount ?? 0)"
-                                :amount="Number(t.amount)"
-                            />
-                        </div>
-                        <div class="sub">
-                            <template v-if="t.type === 'transfer'">{{ transferPath(t) }}</template>
-                            <template v-else-if="t.refund_for_id">
-                                Vrátenie k nákupu
-                                <template v-if="t.refund_for">
-                                    <button
-                                        type="button"
-                                        class="g-textlink"
-                                        title="Zobraziť nákup, ku ktorému vrátenie patrí"
-                                        @click.stop="showPurchase(t)"
-                                    >
-                                        {{ purchaseName(t) }}
-                                    </button>
-                                    ({{ eur(Number(t.refund_for.amount)) }}, {{ formatDate(t.refund_for.date) }})
-                                </template>
-                            </template>
-                            <template v-else>
-                                {{ t.note && !t.parts ? catName(t.category_id) : ''
-                                }}<template v-if="accounts.length > 1">{{ t.note && !t.parts ? ' · ' : '' }}{{ t.account?.name ?? '—' }}</template>
-                            </template>
-                        </div>
-                        <SplitParts v-if="t.parts" :parts="t.parts" />
-                        <div v-if="Number(t.refunded_amount ?? 0) > 0" class="sub g-good">
-                            Vrátené {{ eur(Number(t.refunded_amount)) }}, reálne stálo {{ eur(net(t)) }}
-                        </div>
-                        <div v-if="t.excluded_from_analytics && t.exclusion_reason" class="sub g-warn">Dôvod: {{ t.exclusion_reason }}</div>
-                    </div>
-
-                    <div v-if="!selecting" class="row-actions" @click.stop>
-                        <a
-                            v-if="t.refund_for_id && t.receipt"
-                            :href="`/receipts/${t.receipt.id}/file`"
-                            target="_blank"
-                            rel="noopener"
-                            class="g-icon-btn keep"
-                            title="Otvoriť dobropis"
-                            aria-label="Otvoriť dobropis"
-                        >
-                            <ReceiptText :size="16" :stroke-width="2.1" />
-                        </a>
-                        <template v-if="t.type === 'expense'">
-                            <button
-                                v-if="!t.refund_for_id && wantsReceipt(t)"
-                                type="button"
-                                class="g-icon-btn"
-                                :class="{ keep: t.receipt, warn: t.receipt && t.receipt.status !== 'ok' }"
-                                :title="t.receipt ? 'Bloček a položky nákupu' : 'Priložiť bloček'"
-                                :aria-label="t.receipt ? 'Bloček a položky nákupu' : 'Priložiť bloček'"
-                                @click="receiptTxnId = t.id"
-                            >
-                                <ReceiptText :size="16" :stroke-width="2.1" />
-                            </button>
-                            <button
-                                v-if="splittable(t)"
-                                type="button"
-                                class="g-icon-btn"
-                                :title="t.parts ? 'Upraviť rozdelenie' : 'Rozdeliť na kategórie'"
-                                :aria-label="t.parts ? 'Upraviť rozdelenie' : 'Rozdeliť na kategórie'"
-                                @click="editRow(t, true)"
-                            >
-                                <Split :size="16" :stroke-width="2.1" />
-                            </button>
-                            <button type="button" class="g-icon-btn" title="Vrátenie peňazí" aria-label="Vrátenie peňazí" @click="openRefund(t)">
-                                <RotateCcw :size="16" :stroke-width="2.1" />
-                            </button>
-                        </template>
-                        <button
-                            v-if="t.type !== 'transfer'"
-                            type="button"
-                            class="g-icon-btn"
-                            :title="t.excluded_from_analytics ? 'Vrátiť do analýzy' : 'Vylúčiť z analýzy'"
-                            :aria-label="t.excluded_from_analytics ? 'Vrátiť do analýzy' : 'Vylúčiť z analýzy'"
-                            @click="toggleExclusion(t)"
-                        >
-                            <component :is="t.excluded_from_analytics ? EyeOff : Eye" :size="16" :stroke-width="2.1" />
-                        </button>
-                        <ConfirmDelete @confirm="del(t)" />
-                    </div>
-
-                    <div class="sum" :class="{ 'g-good': t.type === 'income', muted: t.type === 'transfer' }">
-                        {{ t.type === 'income' ? '+' : t.type === 'transfer' ? '' : '−' }}{{ eur(t.type === 'transfer' ? Number(t.amount) : net(t)) }}
-                        <s v-if="Number(t.refunded_amount ?? 0) > 0">{{ eur(Number(t.amount)) }}</s>
-                    </div>
-                    <button
-                        v-if="!selecting"
-                        type="button"
-                        class="g-icon-btn more"
-                        aria-label="Ďalšie možnosti"
-                        :aria-expanded="openRow === t.id"
-                        @click.stop="openRow = openRow === t.id ? null : t.id"
-                    >
-                        <Ellipsis :size="17" :stroke-width="2.2" />
-                    </button>
-                </div>
-            </LedgerDays>
+            <TxnLedger
+                ref="ledger"
+                :items="shown"
+                :all="transactions"
+                :total="daySum"
+                :scope="[period.label, query, filter, day].join('|')"
+                :accounts="accounts"
+                :receiptless-category-ids="receiptlessCategoryIds"
+                :item-categories="itemCategories"
+                :item-category-groups="itemCategoryGroups"
+                :selecting="selecting"
+                :selected="selected"
+                @toggle="toggleSelected"
+            />
 
             <div v-if="!shown.length" class="g-card g-empty">
                 <template v-if="searching">
@@ -792,31 +496,10 @@ function exportCsv() {
                 <template v-else>
                     <strong>V tomto období nie sú žiadne transakcie</strong>
                     <p>Zapíš prvú tlačidlom Pridať, alebo odkiaľkoľvek cez ⌘K.</p>
-                    <button type="button" class="g-btn primary" @click="openNew">Pridať transakciu</button>
+                    <button type="button" class="g-btn primary" @click="ledger?.openNew()">Pridať transakciu</button>
                 </template>
             </div>
         </div>
-
-        <TransactionModal v-if="showModal" :accounts="accounts" :transaction="editTxn" :split="splitOnOpen" @close="showModal = false" />
-        <ExclusionModal v-if="excludeTxn" :transaction-id="excludeTxn.id" :reason="excludeTxn.exclusion_reason" @close="excludeTxn = null" />
-        <ReceiptModal
-            v-if="receiptTxn"
-            :transaction="receiptTxn"
-            :item-categories="itemCategories"
-            :item-category-groups="itemCategoryGroups"
-            :splittable="splittable(receiptTxn)"
-            @close="receiptTxnId = null"
-            @split="splitFromReceipt(receiptTxn)"
-        />
-        <RefundModal
-            v-if="refundTxn"
-            :transaction="refundTxn"
-            :part-id="refundPartId"
-            :accounts="accounts"
-            :candidates="transactions"
-            @close="refundTxnId = null"
-            @receipt="openReceiptFromRefund"
-        />
     </GrosLayout>
 </template>
 
@@ -953,97 +636,7 @@ function exportCsv() {
 .bulk .plain:disabled {
     opacity: 0.5;
 }
-.title {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 3px 8px;
-}
-.faded {
-    opacity: 0.5;
-}
-.picked {
-    background: var(--g-accent-bg);
-}
-.check {
-    width: 22px;
-    height: 22px;
-    flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    border-radius: 7px;
-    border: 1.5px solid var(--g-line-2);
-    color: #fff;
-}
-.check.on {
-    background: var(--g-primary);
-    border-color: var(--g-primary);
-}
-.sum {
-    min-width: 92px;
-    text-align: right;
-}
-.sum.muted {
-    color: var(--g-ink-2);
-}
-.sum s {
-    display: block;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--g-ink-4);
-}
-.row-actions {
-    display: flex;
-    gap: 2px;
-}
-.more {
-    display: none;
-}
-.row-actions .keep {
-    color: var(--g-accent);
-}
-.row-actions .warn {
-    color: var(--g-warn);
-}
-/* myšou sa akcie ukážu až na riadku, doklad pri nákupe ostáva viditeľný */
-@media (hover: hover) {
-    .row-actions > :not(.keep, .armed) {
-        opacity: 0;
-    }
-    .g-row:hover .row-actions > *,
-    .g-row:focus-within .row-actions > * {
-        opacity: 1;
-    }
-}
 @container (max-width: 560px) {
-    .g-row {
-        flex-wrap: wrap;
-        gap: 10px 12px;
-        padding: 11px 8px;
-    }
-    .sum {
-        order: 3;
-        min-width: 0;
-    }
-    .more {
-        display: grid;
-        order: 4;
-        margin: 0 -6px 0 -8px;
-    }
-    .row-actions {
-        display: none;
-        order: 5;
-        flex-basis: 100%;
-        justify-content: flex-end;
-        gap: 6px;
-    }
-    .open .row-actions {
-        display: flex;
-    }
-    .open .row-actions > * {
-        opacity: 1 !important;
-        background: var(--g-raise);
-    }
     .tools {
         display: none;
     }

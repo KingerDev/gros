@@ -227,7 +227,7 @@ function removeFromEvent(t: Txn) {
                 <p v-if="picked !== null" class="g-note filter">
                     {{ dayBars[picked].name }}. <button type="button" class="g-textlink" @click="picked = null">Ukázať všetky dni</button>
                 </p>
-                <LedgerDays v-slot="{ item: t }" :items="shown" :total="daySum">
+                <LedgerDays v-slot="{ item: t }" :items="shown" :total="daySum" :scope="String(picked)">
                     <div
                         class="g-row click"
                         :class="{ faded: t.excluded_from_analytics }"
